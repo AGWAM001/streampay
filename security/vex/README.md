@@ -128,3 +128,43 @@ has actually been done. The entry is allowed — its expiry is how a time-boxed
 investigation is recorded — but a release carrying a critical/high advisory in
 that state does not pass the gate. Lower severities may sit there, warn on every
 run, and expire.
+
+## Dependency diff on pull requests
+
+The gate above judges the inventory a release ships. A reviewer also needs
+to see what one pull request changed in that inventory, so
+[`scripts/sbom_diff.py`](../../scripts/sbom_diff.py) compares the lockfiles
+at the PR merge-base against the head (`Cargo.lock`, plus the frontend,
+indexer, TypeScript SDK and CLI `package-lock.json` files, the ecosystems
+the SBOM gate already inventories) and classifies every change as added,
+removed, upgraded, downgraded or renamed, direct or transitive. Licence
+changes, new install-script-bearing npm packages and registry or source
+changes under the same version are flagged in the summary. Formatting-only
+lockfile churn parses to the same inventory and reports no dependency
+changes.
+
+The summary is one sticky PR comment, updated in place on every push. It
+is posted by `.github/workflows/sbom-diff-comment.yml` from the artifact
+the `supply-chain` job in `ci.yml` uploads, because the CI token is
+read-only; that split also means fork PRs get the comment, and the CI job
+summary plus the `sbom-diff-results` artifact carry the same text and the
+full machine-readable diff either way. A PR with no lockfile change gets
+no comment. Very large diffs are truncated in the comment with counts, and
+the full diff stays in the artifact.
+
+Gate rules are data, in
+[`security/sbom-diff-rules.json`](../sbom-diff-rules.json). Today a new
+direct dependency, a version downgrade, or a new package with install
+scripts fails the `supply-chain` job until a maintainer applies the
+`deps:acknowledged` label, which re-runs CI and turns the verdict into
+acknowledged. Routine patch bumps only get the summary. Licence and
+source changes are flagged but do not gate; add `licence_change` or
+`source_change` to `require_acknowledgement` in the rules file to change
+that.
+
+Local check against two revisions from git history:
+
+```sh
+python3 scripts/sbom_diff.py --git-base HEAD~1 --git-head HEAD --dry-run
+python3 tests/sbom_diff_test.py
+```

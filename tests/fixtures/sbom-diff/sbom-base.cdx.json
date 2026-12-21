@@ -1,0 +1,57 @@
+{
+    "bomFormat": "CycloneDX",
+    "components": [
+        {
+            "bom-ref": "pkg:npm/alpha@1.0.0",
+            "licenses": [
+                {
+                    "license": {
+                        "id": "MIT"
+                    }
+                }
+            ],
+            "name": "alpha",
+            "purl": "pkg:npm/alpha@1.0.0",
+            "type": "library",
+            "version": "1.0.0"
+        },
+        {
+            "bom-ref": "pkg:npm/beta@2.0.0",
+            "licenses": [
+                {
+                    "license": {
+                        "id": "Apache-2.0"
+                    }
+                }
+            ],
+            "name": "beta",
+            "purl": "pkg:npm/beta@2.0.0",
+            "type": "library",
+            "version": "2.0.0"
+        }
+    ],
+    "dependencies": [
+        {
+            "dependsOn": [
+                "pkg:npm/alpha@1.0.0"
+            ],
+            "ref": "root"
+        },
+        {
+            "dependsOn": [
+                "pkg:npm/beta@2.0.0"
+            ],
+            "ref": "pkg:npm/alpha@1.0.0"
+        }
+    ],
+    "metadata": {
+        "component": {
+            "bom-ref": "root",
+            "name": "fixture",
+            "type": "application",
+            "version": "1.0.0"
+        }
+    },
+    "specVersion": "1.5",
+    "version": 1
+}

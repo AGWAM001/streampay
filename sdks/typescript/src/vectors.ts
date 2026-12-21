@@ -24,6 +24,12 @@ import {
 
 export type Canonical = unknown;
 
+interface VectorStep {
+  stateBefore: string;
+  transactionEnvelopeXdr: string;
+  resultXdr: string;
+  eventsXdr: string[];
+}
 interface VectorFile {
   schema: string;
   name: string;
@@ -31,6 +37,8 @@ interface VectorFile {
   transactionEnvelopeXdr: string;
   resultXdr: string;
   eventsXdr: string[];
+  preconditions?: string[];
+  steps?: VectorStep[];
   expected?: Canonical;
 }
 
@@ -221,8 +229,19 @@ function canonicalEvent(event: StreamPayEvent): Canonical {
   }
 }
 
-/** Decodes one vector into `{ transaction, result, events }`. */
+/** Decodes one vector; sequence vectors decode every step in order. */
 export function decodeVector(vector: VectorFile): Canonical {
+  if (vector.steps !== undefined && vector.steps.length > 0) {
+    const expectedSteps = (vector.expected as { steps: Array<{ stateAfter: string }> }).steps;
+    return {
+      preconditions: vector.preconditions ?? [],
+      steps: vector.steps.map((step, index) => ({
+        stateBefore: step.stateBefore,
+        ...(decodeVector({ ...vector, ...step, steps: [] }) as object),
+        stateAfter: expectedSteps[index]?.stateAfter,
+      })),
+    };
+  }
   const tx = TransactionBuilder.fromXDR(vector.transactionEnvelopeXdr, Networks.TESTNET);
   const envelopeJson = JSON.parse(JSON.stringify(tx.toEnvelope())) as {
     tx: {

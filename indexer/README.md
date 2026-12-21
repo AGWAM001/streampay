@@ -56,6 +56,7 @@ The service indexes stream lifecycle, withdrawal, rate-change, ownership, refund
 | `ANOMALY_WEBHOOK_ALERTS` | on | `0` keeps anomaly alerts in the log instead of fanning out `anomaly_alert` deliveries |
 | `ANALYTICS_ENABLED` | on | `0` disables the analytics worker and operational API |
 | `ANALYTICS_BUCKET_MS` | `3600000` | Accrual/rate-ladder bucket width |
+| `ANALYTICS_COHORT_MIN_SIZE` | `5` | Minimum cohort size before cohort aggregates are suppressed |
 | `ANALYTICS_REFRESH_MS` | `1000` | Incremental analytics refresh cadence |
 | `ANALYTICS_BATCH_SIZE` | `500` | Journal rows folded per transaction |
 | `ANALYTICS_SLO_MS` | `30000` | Maximum view event-time age (and one batch of lag) |
@@ -501,6 +502,12 @@ journal/ledger watermark; consistency lag and SLO state are exposed at
   `to_ms`, and `limit`.
 - `GET /api/analytics/forecast` — rate-ladder projection; requires `token`,
   accepts `at_ms` and `horizon_ms`.
+- `GET /api/analytics/cohorts/retention` — week/month first-activity cohort
+  retention matrix; optional `token`, `kind`, `periods` and `format`.
+- `GET /api/analytics/cohorts/funnel` — cohort lifecycle funnel, median
+  time-to-first-claim and completion/cancellation rates; optional `token` and
+  `format`. Both cohort routes export stable `streampay.cohort-export/v1`
+  JSON or CSV and suppress cohorts below `ANALYTICS_COHORT_MIN_SIZE`.
 - `POST /api/analytics/refresh` — run one budgeted fold tick.
 - `POST /api/analytics/rebuild` — atomically rebuild from the surviving journal;
   accepts an optional JSON `reason`.

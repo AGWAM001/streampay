@@ -96,6 +96,17 @@ every claim.
 Source: [ARCHITECTURE.md §6](./ARCHITECTURE.md#6-lifecycle-states),
 [CLAIM_ALL.md](./CLAIM_ALL.md), [FOOTPRINT.md §4.1](./FOOTPRINT.md#41-batch-claim-vs-the-same-claims-issued-separately-205).
 
+### Cohort
+
+A group of indexer entities (senders, recipients or streams) defined by the
+period of their first journal activity, in week or UTC-month granularity. A
+sender or recipient cohort is keyed by `(address, token)` and contains the
+address once, even when it has streams from many counterparties; a stream
+cohort uses its `stream_created` event time. Cohort membership is folded from
+the same journal as the analytics views and recomputed on rebuild after a
+reorg. Source: [ANALYTICS.md](./ANALYTICS.md#cohort-analytics),
+`indexer/src/analytics/fold.ts`.
+
 ### Dispute
 
 An overlay on an `Active` [stream](#stream), not a fourth stream status:
@@ -244,6 +255,15 @@ Source: [ARCHITECTURE.md §8](./ARCHITECTURE.md#8-design-decisions-and-rejected-
 (wall-clock accrual) and
 [§16](./ARCHITECTURE.md#16-oracle-reference-clock--staleness-bounds).
 
+### Partial period
+
+A cohort period (week or month) whose end has not yet been reached by the
+analytics event-time watermark. Retention cells for a partial period report
+`partial_period: true` with null counts and rates instead of a misleading zero,
+and funnel rows carry the same flag while their cohort period is open. Source:
+[ANALYTICS.md](./ANALYTICS.md#cohort-analytics),
+`indexer/src/analytics/store.ts`.
+
 ### ScVal
 
 `ScVal` is Stellar's XDR value type: the single tagged-union encoding every
@@ -260,6 +280,15 @@ to diff layout changes.
 
 Source: [ARCHITECTURE.md §13.2](./ARCHITECTURE.md#13-gas-sponsorship-relayed-claims-without-a-mempool-relayer),
 [STORAGE_LAYOUT.md](./STORAGE_LAYOUT.md#layout).
+
+### Small-cohort suppression
+
+Withholding cohort aggregate metrics when the cohort has fewer than
+`ANALYTICS_COHORT_MIN_SIZE` entities. Every analytics cohort route is
+portfolio-wide, so suppression applies to every exposed cohort; a suppressed
+row keeps only its descriptor and reports `suppressed: true` with null metrics.
+Source: [ANALYTICS.md](./ANALYTICS.md#privacy-suppression),
+`indexer/src/analytics/store.ts`.
 
 ### Sponsor
 

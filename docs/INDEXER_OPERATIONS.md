@@ -128,6 +128,54 @@ management API are documented in `indexer/README.md` ("Scoped API keys")
 and `indexer/openapi.json` (`ApiKeyAuth` scheme, `x-required-scope` per
 operation).
 
+### 1.5 Scheduled operator reports (issue #872)
+
+Opt-in periodic generation of an aggregate-only operator period-summary JSON
+report built from materialized analytics views (`analytics_accrual_buckets` and
+`analytics_asset_totals`), delivered as an HMAC-signed, expiring download link
+through the existing transactional outbox (`scheduled_report_ready` event).
+**Off by default**: when `REPORT_ENABLED` is unset or `0`, no `REPORT_*` env
+vars are required, no storage directory is created, no scheduler runs, and no
+`/api/reports/*` route is registered.
+
+| Variable | Default | Validation / Behaviour |
+|---|---|---|
+| `REPORT_ENABLED` | unset (off) | Set `1`/`true`/`yes` to enable scheduled report generation and the download endpoint. |
+| `REPORT_BASE_URL` | **required when enabled** | `http:` or `https:` base URL used to build `download_url` in outbox deliveries. |
+| `REPORT_SIGNING_SECRET` | **required when enabled** | Dedicated HMAC-SHA256 signing secret (≥ 32 chars). Never reuse a webhook endpoint secret or real key in config examples. |
+| `REPORT_SIGNING_PREVIOUS_SECRET` | unset | Previous signing secret accepted during rotation overlap (≥ 32 chars if set). |
+| `REPORT_SIGNING_PREVIOUS_RETIRE_AT` | `bootTime + overlapMs` | ISO-8601 timestamp or epoch ms after which `REPORT_SIGNING_PREVIOUS_SECRET` stops verifying. If omitted while `REPORT_SIGNING_PREVIOUS_SECRET` is set, the overlap runs for `REPORT_SIGNING_ROTATION_OVERLAP_MS` from process boot — set this explicitly when rotating across restarts so a reboot does not restart the overlap window. |
+| `REPORT_SIGNING_ROTATION_OVERLAP_MS` | `86400000` (24h) | Overlap window in ms (minimum `60000`). Mirrors `DEFAULT_ROTATION_POLICY.overlapMs`. |
+| `REPORT_SCHEDULE_ID` | `default` | Schedule identifier (`^[a-zA-Z0-9._-]{1,64}$`) folded into the idempotency key. |
+| `REPORT_PERIOD_MS` | `86400000` (24h) | Aligned reporting period length in ms (minimum `60000`). |
+| `REPORT_TICK_MS` | `60000` (1m) | Scheduler tick and retention sweep cadence in ms (minimum `1000`). |
+| `REPORT_LINK_TTL_SECONDS` | `900` (15m) | Signed link lifetime in seconds. **Hard cap `86400` (24h)**: values `< 1` or `> 86400` are **rejected at startup** (never silently clamped). |
+| `REPORT_LINK_SKEW_SECONDS` | `30` | Clock skew leeway in seconds (`0`..`300`; `0` = strict). |
+| `REPORT_STORAGE_DIR` | `./data/reports` | Directory storing temporary report JSON files until expiry or cap eviction. |
+| `REPORT_MAX_FILES` | `100` | Maximum active report files retained on disk (≥ 1). |
+| `REPORT_MAX_BYTES` | `52428800` (50 MiB) | Maximum total bytes of active report files retained on disk (≥ 1024). |
+| `REPORT_MAX_BUCKETS` | `10000` | Maximum accrual buckets read per period (≥ 1). If a period exceeds this cap, generation fails rather than emitting a silently truncated report. |
+
+**Link format, signature, expiry, and clock skew:**
+- Format: `<REPORT_BASE_URL>/api/reports/<reportId>/download?exp=<unixSec>&kid=<keyId>&sig=<hmacHex>`
+- Signature covers `streampay-report-link:v1:<reportId>:<exp>:<kid>` with HMAC-SHA256 and is verified with constant-time `timingSafeEqual` so a link cannot be replayed for another report or with a modified expiry.
+- A link is accepted strictly while `nowSec < exp + REPORT_LINK_SKEW_SECONDS`. With `REPORT_LINK_SKEW_SECONDS=0`, `nowSec === exp` is rejected.
+- Every rejection (expired, tampered signature, tampered expiry, wrong report id, malformed query/path, retired/unknown key, missing/deleted file) returns the **exact same** `403` JSON response (`{"code":"invalid_or_expired_link","error":"report download link is invalid or expired"}`), leaking nothing about report existence.
+- When `INDEXER_API_KEYS_ENABLED=1`, **only** the exact `GET /api/reports/:reportId/download` route is exempt from API-key auth (it authenticates via its own HMAC-signed expiring link). Any other `/api/reports/*` path still requires an API key (`operator:admin`).
+
+**Secret rotation behaviour:**
+- New links are always signed with `REPORT_SIGNING_SECRET` (`kid = keyIdFor(secret)`).
+- During rotation, set the new key in `REPORT_SIGNING_SECRET`, move the old key to `REPORT_SIGNING_PREVIOUS_SECRET`, and set `REPORT_SIGNING_PREVIOUS_RETIRE_AT` to the overlap deadline.
+- Outstanding links signed with the previous key remain valid until either the link's own `exp` or `REPORT_SIGNING_PREVIOUS_RETIRE_AT` is reached (whichever comes first). Once retired, links signed with the old key fail closed with the same generic `403` response.
+
+**Scheduling, idempotency, failure handling, and retention:**
+- Each tick targets the most recently completed aligned period `[periodEndMs - periodMs, periodEndMs)` with deterministic idempotency key `report:<scheduleId>:<periodStartMs>:<periodEndMs>` and report id `rpt_<sha256(key).slice(0,24)>`.
+- Duplicate/overlapping runs or restarts see the existing `scheduled_reports.idempotency_key` (and `outbox_events.idempotency_key` as a second layer) and skip without creating a second file or delivery.
+- Report files are written to a temporary file inside `REPORT_STORAGE_DIR` and atomically renamed; metadata and the `scheduled_report_ready` outbox event commit in one SQLite transaction. If generation or persistence fails mid-run (including bucket-cap truncation refusal), any temporary/uncommitted file is deleted, no outbox event is enqueued, the sanitized error is logged (`[reports] generation failed ...`), `streampay_reports_runs_total{outcome="failed"}` increments, and the next scheduled run is unaffected.
+- Retention runs on every tick: expired reports (`expires_at_ms + skewMs <= nowMs`) are deleted first, then oldest active reports are evicted until both `REPORT_MAX_FILES` and `REPORT_MAX_BYTES` are satisfied. Deletions validate the filename pattern, enforce strict directory containment inside `REPORT_STORAGE_DIR`, and refuse symlinks so nothing outside the report directory can be touched.
+- On shutdown (`SIGINT`/`SIGTERM`), `reportScheduler.stop()` clears the interval timer in `stopAccepting`.
+- Prometheus metrics on `GET /metrics` (when enabled): `streampay_reports_runs_total`, `streampay_reports_downloads_total`, `streampay_reports_deleted_total`, `streampay_reports_stored_files`, `streampay_reports_stored_bytes`.
+
 ---
 
 ## 2. Initial backfill from a chosen ledger

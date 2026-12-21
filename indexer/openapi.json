@@ -52,6 +52,12 @@
     {
       "name": "Integrations",
       "description": "Zapier, Make, and n8n polling fallback and read actions"
+    },
+    {
+      "name": "Reports"
+    },
+    {
+      "name": "Offramp"
     }
   ],
   "paths": {
@@ -1099,6 +1105,77 @@
         }
       }
     },
+    "/api/offramp/trackers": {
+      "get": {
+        "operationId": "listOfframpTrackers",
+        "security": [{ "ApiKeyAuth": [] }, { "LegacyBearer": [] }],
+        "x-required-scope": "streams:read",
+        "summary": "Off-ramp status trackers, newest first (issue #772)",
+        "description": "SEP-24 anchor withdrawal trackers registered via POST /api/offramp/trackers (mutating, out of scope here), scoped to the caller's API-key tenant: other tenants' trackers never list. Status only: no amounts, fees, KYC or bank data is stored or returned. See docs/OFFRAMP.md.",
+        "tags": ["Offramp"],
+        "parameters": [
+          { "name": "account", "in": "query", "required": false, "schema": { "type": "string" } },
+          { "name": "anchor_domain", "in": "query", "required": false, "schema": { "type": "string" } },
+          { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 500 } }
+        ],
+        "responses": {
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "200": {
+            "description": "Matching trackers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["trackers"],
+                  "properties": {
+                    "trackers": { "type": "array", "items": { "$ref": "#/components/schemas/OfframpTracker" } }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/offramp/trackers/{anchorDomain}/{anchorTxId}": {
+      "get": {
+        "operationId": "getOfframpTracker",
+        "security": [{ "ApiKeyAuth": [] }, { "LegacyBearer": [] }],
+        "x-required-scope": "streams:read",
+        "summary": "One off-ramp tracker with its append-only status timeline (issue #772)",
+        "description": "Current normalised + raw SEP-24 status, poll state, and the full history in seq order. The account query parameter is part of the tracker key: two anchors may reuse a transaction id, and one anchor may reuse it across accounts. Scoped to the caller's API-key tenant: another tenant's tracker reads as 404, the same as a missing one.",
+        "tags": ["Offramp"],
+        "parameters": [
+          { "name": "anchorDomain", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "anchorTxId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "account", "in": "query", "required": true, "schema": { "type": "string", "pattern": "^[GM][A-Z2-7]{55}$" } }
+        ],
+        "responses": {
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "400": {
+            "description": "Invalid anchor domain, transaction id or account.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OfframpErrorResponse" } } }
+          },
+          "404": {
+            "description": "No tracker for that anchor domain + transaction id + account owned by the caller's tenant.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OfframpErrorResponse" } } }
+          },
+          "200": {
+            "description": "The tracker and its history.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/OfframpTrackerTimeline" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/graphql": {
       "get": {
         "operationId": "getGraphql",
@@ -1391,6 +1468,266 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AssetAggregatesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/analytics/cohorts/retention": {
+      "get": {
+        "operationId": "getCohortRetention",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {
+            "LegacyBearer": []
+          }
+        ],
+        "x-required-scope": "analytics:read",
+        "summary": "First-activity cohort retention matrix (week/month)",
+        "description": "Materialized sender, recipient and stream cohorts grouped by the period of first activity. Period cells that are not complete at the watermark are flagged `partial_period` with null counts instead of a misleading 0%. Cohorts smaller than the configured minimum size are marked `suppressed` with null metrics. `format=csv` returns the stable `streampay.cohort-export/v1` CSV schema.",
+        "tags": [
+          "Analytics"
+        ],
+        "parameters": [
+          {
+            "name": "granularity",
+            "in": "query",
+            "required": false,
+            "description": "Cohort period granularity (default week).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "week",
+                "month"
+              ],
+              "default": "week"
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "description": "Filter cohorts to one token contract.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "Filter to sender, recipient or stream cohorts.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "sender",
+                "recipient",
+                "stream"
+              ]
+            }
+          },
+          {
+            "name": "periods",
+            "in": "query",
+            "required": false,
+            "description": "Number of period columns per cohort (1-104, default 12).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 104,
+              "default": 12
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "json envelope or stable CSV export.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "default": "json"
+            }
+          },
+          {
+            "name": "min_ledger",
+            "in": "query",
+            "required": false,
+            "description": "Minimum acceptable applied ledger.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "max_lag_events",
+            "in": "query",
+            "required": false,
+            "description": "Maximum acceptable journal rows behind the head.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "wait_ms",
+            "in": "query",
+            "required": false,
+            "description": "How long the read may wait for freshness.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Retention matrix as a JSON envelope, or CSV rows when format=csv.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortRetentionResponse"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/analytics/cohorts/funnel": {
+      "get": {
+        "operationId": "getCohortFunnel",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {
+            "LegacyBearer": []
+          }
+        ],
+        "x-required-scope": "analytics:read",
+        "summary": "Stream lifecycle funnel, completion rates and median time-to-first-claim by cohort",
+        "description": "Materialized stream cohorts grouped by first-activity period: created -> first claim -> completed/cancelled/expired counts, conversion and completion/cancellation rates, and exact median time-to-first-claim (decimal string, never a float). Young cohort periods are flagged `partial_period`; cohorts smaller than the configured minimum size are `suppressed` with null metrics. `format=csv` returns the stable `streampay.cohort-export/v1` CSV schema.",
+        "tags": [
+          "Analytics"
+        ],
+        "parameters": [
+          {
+            "name": "granularity",
+            "in": "query",
+            "required": false,
+            "description": "Cohort period granularity (default week).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "week",
+                "month"
+              ],
+              "default": "week"
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "description": "Filter cohorts to one token contract.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "json envelope or stable CSV export.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "default": "json"
+            }
+          },
+          {
+            "name": "min_ledger",
+            "in": "query",
+            "required": false,
+            "description": "Minimum acceptable applied ledger.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "max_lag_events",
+            "in": "query",
+            "required": false,
+            "description": "Maximum acceptable journal rows behind the head.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "wait_ms",
+            "in": "query",
+            "required": false,
+            "description": "How long the read may wait for freshness.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Funnel and rate metrics as a JSON envelope, or CSV rows when format=csv.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortFunnelResponse"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -1959,6 +2296,81 @@
             "ApiKeyAuth": []
           }
         ]
+      }
+    },
+    "/api/reports/{reportId}/download": {
+      "get": {
+        "operationId": "downloadScheduledReport",
+        "summary": "Download a scheduled operator period-summary report via a signed, expiring link",
+        "description": "Serves an aggregate-only operator period-summary report generated on a configured schedule (issue #872). Off by default (`REPORT_ENABLED=1` required). Authenticated by the HMAC-SHA256 signature in the query string (`exp`, `kid`, `sig`) bound to `reportId`, expiry, and signing key id; exempt from scoped API-key auth only on this exact GET route. Every invalid, expired, tampered, malformed, wrong-report, retired-key, or missing-report request fails closed with the identical `403` error response so report existence is never leaked.",
+        "tags": [
+          "Reports"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "description": "Internal report identifier (`rpt_<24 hex chars>`).",
+            "schema": {
+              "type": "string",
+              "pattern": "^rpt_[0-9a-f]{24}$"
+            }
+          },
+          {
+            "name": "exp",
+            "in": "query",
+            "required": true,
+            "description": "Link expiry timestamp in Unix seconds.",
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d+$"
+            }
+          },
+          {
+            "name": "kid",
+            "in": "query",
+            "required": true,
+            "description": "16-character hex key identifier of the signing secret.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$"
+            }
+          },
+          {
+            "name": "sig",
+            "in": "query",
+            "required": true,
+            "description": "Hex-encoded HMAC-SHA256 signature over `streampay-report-link:v1:<reportId>:<exp>:<kid>`.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The exact generated period-summary JSON report (`Cache-Control: no-store`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeriodSummaryReport"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Generic fail-closed rejection returned identically for expired, tampered, malformed, wrong-report, retired-key, or non-existent links.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportLinkError"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -4177,6 +4589,867 @@
           "truncated": { "type": "boolean" },
           "journal_floor_ledger": { "type": ["integer", "null"] },
           "limit": { "type": "integer" }
+        }
+      },
+      "OfframpErrorResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error", "code"],
+        "properties": {
+          "error": { "type": "string" },
+          "code": { "type": "string" }
+        }
+      },
+      "OfframpTracker": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["anchor_domain", "anchor_tx_id", "account", "transfer_server", "asset_code", "stream_id", "status", "raw_status", "poll_state", "terminal", "last_polled_at", "next_poll_at", "last_observed_at", "last_error", "created_at", "updated_at", "expires_at"],
+        "properties": {
+          "anchor_domain": { "type": "string" },
+          "anchor_tx_id": { "type": "string" },
+          "account": { "type": "string" },
+          "transfer_server": { "type": "string" },
+          "asset_code": { "type": ["string", "null"] },
+          "stream_id": { "type": ["string", "null"] },
+          "status": { "type": "string", "enum": ["incomplete", "awaiting_user_action", "awaiting_user_transfer", "pending_stellar", "pending_anchor", "pending_external", "completed", "refunded", "expired", "failed", "unknown"] },
+          "raw_status": { "type": ["string", "null"], "description": "The anchor's SEP-24 status verbatim; null before the first successful poll." },
+          "poll_state": { "type": "string", "enum": ["polling", "terminal", "stale", "not_found", "awaiting_auth"] },
+          "terminal": { "type": "boolean" },
+          "last_polled_at": { "type": ["string", "null"] },
+          "next_poll_at": { "type": ["string", "null"] },
+          "last_observed_at": { "type": ["string", "null"] },
+          "last_error": { "type": ["string", "null"], "description": "Machine-readable failure class, never an anchor response body." },
+          "created_at": { "type": "string" },
+          "updated_at": { "type": "string" },
+          "expires_at": { "type": "string", "description": "Lifetime cap; polling stops as stale after this instant." }
+        }
+      },
+      "OfframpHistoryEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["seq", "status", "raw_status", "previous_status", "previous_raw_status", "applied", "regressed", "note", "observed_at", "anchor_updated_at"],
+        "properties": {
+          "seq": { "type": "integer" },
+          "status": { "type": "string" },
+          "raw_status": { "type": "string" },
+          "previous_status": { "type": ["string", "null"] },
+          "previous_raw_status": { "type": ["string", "null"] },
+          "applied": { "type": "boolean", "description": "False for recorded-but-not-applied observations (terminal lock, out-of-order, unrecognised over known)." },
+          "regressed": { "type": "boolean" },
+          "note": { "type": ["string", "null"] },
+          "observed_at": { "type": "string" },
+          "anchor_updated_at": { "type": ["string", "null"] }
+        }
+      },
+      "OfframpTrackerTimeline": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                      "anchor_domain",
+                      "anchor_tx_id",
+                      "account",
+                      "transfer_server",
+                      "asset_code",
+                      "stream_id",
+                      "status",
+                      "raw_status",
+                      "poll_state",
+                      "terminal",
+                      "last_polled_at",
+                      "next_poll_at",
+                      "last_observed_at",
+                      "last_error",
+                      "created_at",
+                      "updated_at",
+                      "expires_at",
+                      "history"
+              ],
+              "properties": {
+                      "anchor_domain": {
+                              "type": "string"
+                      },
+                      "anchor_tx_id": {
+                              "type": "string"
+                      },
+                      "account": {
+                              "type": "string"
+                      },
+                      "transfer_server": {
+                              "type": "string"
+                      },
+                      "asset_code": {
+                              "type": [
+                                      "string",
+                                      "null"
+                              ]
+                      },
+                      "stream_id": {
+                              "type": [
+                                      "string",
+                                      "null"
+                              ]
+                      },
+                      "status": {
+                              "type": "string",
+                              "enum": [
+                                      "incomplete",
+                                      "awaiting_user_action",
+                                      "awaiting_user_transfer",
+                                      "pending_stellar",
+                                      "pending_anchor",
+                                      "pending_external",
+                                      "completed",
+                                      "refunded",
+                                      "expired",
+                                      "failed",
+                                      "unknown"
+                              ]
+                      },
+                      "raw_status": {
+                              "type": [
+                                      "string",
+                                      "null"
+                              ],
+                              "description": "The anchor's SEP-24 status verbatim; null before the first successful poll."
+                      },
+                      "poll_state": {
+                              "type": "string",
+                              "enum": [
+                                      "polling",
+                                      "terminal",
+                                      "stale",
+                                      "not_found",
+                                      "awaiting_auth"
+                              ]
+                      },
+                      "terminal": {
+                              "type": "boolean"
+                      },
+                      "last_polled_at": {
+                              "type": [
+                                      "string",
+                                      "null"
+                              ]
+                      },
+                      "next_poll_at": {
+                              "type": [
+                                      "string",
+                                      "null"
+                              ]
+                      },
+                      "last_observed_at": {
+                              "type": [
+                                      "string",
+                                      "null"
+                              ]
+                      },
+                      "last_error": {
+                              "type": [
+                                      "string",
+                                      "null"
+                              ],
+                              "description": "Machine-readable failure class, never an anchor response body."
+                      },
+                      "created_at": {
+                              "type": "string"
+                      },
+                      "updated_at": {
+                              "type": "string"
+                      },
+                      "expires_at": {
+                              "type": "string",
+                              "description": "Lifetime cap; polling stops as stale after this instant."
+                      },
+                      "history": {
+                              "type": "array",
+                              "items": {
+                                      "$ref": "#/components/schemas/OfframpHistoryEntry"
+                              }
+                      }
+              }
+      },
+      "ReportLinkError": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Generic error response returned for all rejected report download attempts (issue #872).",
+        "required": [
+          "code",
+          "error"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "invalid_or_expired_link"
+          },
+          "error": {
+            "type": "string",
+            "const": "report download link is invalid or expired"
+          }
+        }
+      },
+      "AssetPeriodSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "asset",
+          "bucket_count",
+          "funded",
+          "claimed",
+          "settled",
+          "refunded",
+          "streams_created",
+          "cancellations",
+          "withdrawals"
+        ],
+        "properties": {
+          "asset": {
+            "type": "string"
+          },
+          "bucket_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "funded": {
+            "type": "string"
+          },
+          "claimed": {
+            "type": "string"
+          },
+          "settled": {
+            "type": "string"
+          },
+          "refunded": {
+            "type": "string"
+          },
+          "streams_created": {
+            "type": "string"
+          },
+          "cancellations": {
+            "type": "string"
+          },
+          "withdrawals": {
+            "type": "string"
+          }
+        }
+      },
+      "AssetSnapshotSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "asset",
+          "streams_created",
+          "streams_active",
+          "funded",
+          "claimed",
+          "settled",
+          "refunded",
+          "escrow_remaining",
+          "rate_per_second"
+        ],
+        "properties": {
+          "asset": {
+            "type": "string"
+          },
+          "streams_created": {
+            "type": "string"
+          },
+          "streams_active": {
+            "type": "string"
+          },
+          "funded": {
+            "type": "string"
+          },
+          "claimed": {
+            "type": "string"
+          },
+          "settled": {
+            "type": "string"
+          },
+          "refunded": {
+            "type": "string"
+          },
+          "escrow_remaining": {
+            "type": "string"
+          },
+          "rate_per_second": {
+            "type": "string"
+          }
+        }
+      },
+      "PeriodSummaryReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Aggregate-only operator period-summary report built from materialized analytics views (issue #872).",
+        "required": [
+          "schema",
+          "report_id",
+          "schedule_id",
+          "period_start",
+          "period_end",
+          "generated_at",
+          "bucket_ms",
+          "watermark",
+          "period_totals",
+          "period_by_asset",
+          "cumulative_totals",
+          "cumulative_by_asset"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "streampay.operator-period-summary/v1"
+          },
+          "report_id": {
+            "type": "string",
+            "pattern": "^rpt_[0-9a-f]{24}$"
+          },
+          "schedule_id": {
+            "type": "string"
+          },
+          "period_start": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "period_end": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "bucket_ms": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "watermark": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "asset_totals_seq",
+              "asset_totals_ledger",
+              "accrual_buckets_seq",
+              "accrual_buckets_ledger"
+            ],
+            "properties": {
+              "asset_totals_seq": {
+                "type": "integer"
+              },
+              "asset_totals_ledger": {
+                "type": "integer"
+              },
+              "accrual_buckets_seq": {
+                "type": "integer"
+              },
+              "accrual_buckets_ledger": {
+                "type": "integer"
+              }
+            }
+          },
+          "period_totals": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "asset_count",
+              "bucket_count",
+              "funded",
+              "claimed",
+              "settled",
+              "refunded",
+              "streams_created",
+              "cancellations",
+              "withdrawals"
+            ],
+            "properties": {
+              "asset_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "bucket_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "funded": {
+                "type": "string"
+              },
+              "claimed": {
+                "type": "string"
+              },
+              "settled": {
+                "type": "string"
+              },
+              "refunded": {
+                "type": "string"
+              },
+              "streams_created": {
+                "type": "string"
+              },
+              "cancellations": {
+                "type": "string"
+              },
+              "withdrawals": {
+                "type": "string"
+              }
+            }
+          },
+          "period_by_asset": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssetPeriodSummary"
+            }
+          },
+          "cumulative_totals": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "asset_count",
+              "streams_created",
+              "streams_active",
+              "funded",
+              "claimed",
+              "settled",
+              "refunded",
+              "escrow_remaining",
+              "rate_per_second"
+            ],
+            "properties": {
+              "asset_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "streams_created": {
+                "type": "string"
+              },
+              "streams_active": {
+                "type": "string"
+              },
+              "funded": {
+                "type": "string"
+              },
+              "claimed": {
+                "type": "string"
+              },
+              "settled": {
+                "type": "string"
+              },
+              "refunded": {
+                "type": "string"
+              },
+              "escrow_remaining": {
+                "type": "string"
+              },
+              "rate_per_second": {
+                "type": "string"
+              }
+            }
+          },
+          "cumulative_by_asset": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssetSnapshotSummary"
+            }
+          }
+        }
+      },
+      "AnalyticsStaleness": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "watermark_event_ms",
+          "watermark_ledger",
+          "watermark_seq",
+          "journal_seq",
+          "lag_events",
+          "lag_ms",
+          "slo_ms",
+          "in_slo",
+          "dirty"
+        ],
+        "properties": {
+          "watermark_event_ms": {
+            "type": "integer"
+          },
+          "watermark_ledger": {
+            "type": "integer"
+          },
+          "watermark_seq": {
+            "type": "integer"
+          },
+          "journal_seq": {
+            "type": "integer"
+          },
+          "lag_events": {
+            "type": "integer"
+          },
+          "lag_ms": {
+            "type": "integer"
+          },
+          "slo_ms": {
+            "type": "integer"
+          },
+          "in_slo": {
+            "type": "boolean"
+          },
+          "dirty": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CohortRetentionRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "granularity",
+          "kind",
+          "token",
+          "cohort_start_ms",
+          "period_index",
+          "cohort_size",
+          "active_count",
+          "claiming_count",
+          "active_rate",
+          "claiming_rate",
+          "partial_period",
+          "suppressed"
+        ],
+        "properties": {
+          "granularity": {
+            "type": "string",
+            "enum": [
+              "week",
+              "month"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "sender",
+              "recipient",
+              "stream"
+            ]
+          },
+          "token": {
+            "type": "string"
+          },
+          "cohort_start_ms": {
+            "type": "integer"
+          },
+          "period_index": {
+            "type": "integer"
+          },
+          "cohort_size": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "active_count": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "claiming_count": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "active_rate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "claiming_rate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "partial_period": {
+            "type": "boolean"
+          },
+          "suppressed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CohortRetentionData": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "granularity",
+          "token",
+          "kind",
+          "as_of_ms",
+          "min_cohort_size",
+          "periods",
+          "cohorts",
+          "rows"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "streampay.cohort-export/v1"
+          },
+          "granularity": {
+            "type": "string",
+            "enum": [
+              "week",
+              "month"
+            ]
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "sender",
+              "recipient",
+              "stream",
+              null
+            ]
+          },
+          "as_of_ms": {
+            "type": "integer"
+          },
+          "min_cohort_size": {
+            "type": "integer"
+          },
+          "periods": {
+            "type": "integer"
+          },
+          "cohorts": {
+            "type": "integer"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CohortRetentionRow"
+            }
+          }
+        }
+      },
+      "CohortRetentionResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "view",
+          "data",
+          "staleness",
+          "waited_ms"
+        ],
+        "properties": {
+          "view": {
+            "type": "string",
+            "const": "cohort_retention"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CohortRetentionData"
+          },
+          "staleness": {
+            "$ref": "#/components/schemas/AnalyticsStaleness"
+          },
+          "waited_ms": {
+            "type": "integer"
+          }
+        }
+      },
+      "CohortFunnelRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "granularity",
+          "token",
+          "cohort_start_ms",
+          "cohort_size",
+          "streams_created",
+          "streams_first_claimed",
+          "streams_completed",
+          "streams_cancelled",
+          "streams_expired",
+          "streams_active",
+          "conversion_created_to_first_claim",
+          "conversion_first_claim_to_completed",
+          "completion_rate",
+          "cancellation_rate",
+          "median_time_to_first_claim_ms",
+          "partial_period",
+          "suppressed"
+        ],
+        "properties": {
+          "granularity": {
+            "type": "string",
+            "enum": [
+              "week",
+              "month"
+            ]
+          },
+          "token": {
+            "type": "string"
+          },
+          "cohort_start_ms": {
+            "type": "integer"
+          },
+          "cohort_size": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "streams_created": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "streams_first_claimed": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "streams_completed": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "streams_cancelled": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "streams_expired": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "streams_active": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "conversion_created_to_first_claim": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conversion_first_claim_to_completed": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "completion_rate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cancellation_rate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "median_time_to_first_claim_ms": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "partial_period": {
+            "type": "boolean"
+          },
+          "suppressed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CohortFunnelData": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "granularity",
+          "token",
+          "as_of_ms",
+          "min_cohort_size",
+          "cohorts",
+          "rows"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "streampay.cohort-export/v1"
+          },
+          "granularity": {
+            "type": "string",
+            "enum": [
+              "week",
+              "month"
+            ]
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "as_of_ms": {
+            "type": "integer"
+          },
+          "min_cohort_size": {
+            "type": "integer"
+          },
+          "cohorts": {
+            "type": "integer"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CohortFunnelRow"
+            }
+          }
+        }
+      },
+      "CohortFunnelResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "view",
+          "data",
+          "staleness",
+          "waited_ms"
+        ],
+        "properties": {
+          "view": {
+            "type": "string",
+            "const": "cohort_funnel"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CohortFunnelData"
+          },
+          "staleness": {
+            "$ref": "#/components/schemas/AnalyticsStaleness"
+          },
+          "waited_ms": {
+            "type": "integer"
+          }
         }
       }
     }

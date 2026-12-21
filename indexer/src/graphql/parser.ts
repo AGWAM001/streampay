@@ -18,6 +18,8 @@ export interface FieldNode {
 }
 
 export interface ParsedQuery {
+  /** Always "query" from `parseGraphQLQuery`, "subscription" from `parseGraphQLSubscription`. */
+  operation: "query" | "subscription";
   operationName?: string;
   /** variable name -> declared type string, e.g. "ID!" */
   variableDefs: Record<string, string>;
@@ -43,7 +45,8 @@ function tokenize(input: string): Token[] {
       while (i < input.length && input[i] !== "\n") i++;
       continue;
     }
-    if ("{}():,$!=".includes(ch)) {
+    // `[` / `]` appear only in variable type definitions (e.g. `[String!]`).
+    if ("{}():,$!=[]".includes(ch)) {
       tokens.push({ kind: "punct", value: ch });
       i++;
       continue;
@@ -92,7 +95,10 @@ function tokenize(input: string): Token[] {
 
 class Parser {
   private pos = 0;
-  constructor(private readonly tokens: Token[]) {}
+  constructor(
+    private readonly tokens: Token[],
+    private readonly operation: "query" | "subscription" = "query"
+  ) {}
 
   private peek(): Token | undefined {
     return this.tokens[this.pos];
@@ -118,7 +124,14 @@ class Parser {
     let operationName: string | undefined;
     const variableDefs: Record<string, string> = {};
     const first = this.peek();
-    if (first?.kind === "ident" && first.value === "query") {
+    if (this.operation === "subscription") {
+      // Only the explicit `subscription Name(...) { ... }` form: the bare
+      // `{ ... }` shorthand is a query, and queries/mutations never run here.
+      if (first?.kind !== "ident" || first.value !== "subscription") {
+        throw new Error("only subscription operations are supported here");
+      }
+    }
+    if (first?.kind === "ident" && first.value === this.operation) {
       this.next();
       const name = this.peek();
       if (name?.kind === "ident") {
@@ -149,11 +162,13 @@ class Parser {
         this.expectPunct(")");
       }
     } else if (first?.kind === "ident" && (first.value === "mutation" || first.value === "subscription")) {
+      // `parseGraphQLQuery` stays closed to subscriptions: they are reachable
+      // only through `parseGraphQLSubscription`, i.e. the persisted allowlist.
       throw new Error("only query operations are supported");
     }
     const selections = this.parseSelectionSet();
     if (this.pos < this.tokens.length) throw new Error("trailing tokens after query");
-    return { operationName, variableDefs, selections };
+    return { operation: this.operation, operationName, variableDefs, selections };
   }
 
   parseSelectionSet(): FieldNode[] {
@@ -217,6 +232,16 @@ class Parser {
 
 export function parseGraphQLQuery(text: string): ParsedQuery {
   return new Parser(tokenize(text)).parseQuery();
+}
+
+/**
+ * Parse a `subscription` operation (#894). Callers must only pass text taken
+ * from the persisted-subscription allowlist; client-supplied text is never
+ * parsed (the handler rejects it before this is reachable). Everything the
+ * query parser rejects (fragments, directives, mutations) is rejected here too.
+ */
+export function parseGraphQLSubscription(text: string): ParsedQuery {
+  return new Parser(tokenize(text), "subscription").parseQuery();
 }
 
 /** Resolve argument values: variable references are looked up, literals pass through. */

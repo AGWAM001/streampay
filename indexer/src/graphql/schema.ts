@@ -100,6 +100,17 @@ type PageInfo {
   nextCursor: String
 }
 
+type StreamLifecycleEvent {
+  id: String!
+  seq: Int!
+  eventId: String!
+  streamId: String!
+  type: String!
+  ledger: Int!
+  ledgerClosedAt: String!
+  payload: String
+}
+
 type Query {
   stream(id: ID!): Stream
   streamsByRecipient(recipient: String!, first: Int, after: String): StreamConnection!
@@ -109,6 +120,11 @@ type Query {
   streamEvents(streamId: ID!, first: Int, after: String): EventConnection!
   forecast(streamId: ID!, at: Int): Forecast
   webhookSubscriptions: [WebhookSubscription!]!
+}
+
+type Subscription {
+  streamLifecycle(streamId: ID!, types: [String!]): StreamLifecycleEvent!
+  addressLifecycle(address: String!, types: [String!]): StreamLifecycleEvent!
 }
 `.trim();
 

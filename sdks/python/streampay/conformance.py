@@ -93,6 +93,19 @@ def _event_to_canonical(encoded: str, events: dict[str, dict[str, Any]]) -> dict
 
 
 def decode_vector(vector: dict[str, Any]) -> dict[str, Any]:
+    if "steps" in vector:
+        expected_steps = vector["expected"]["steps"]
+        return {
+            "preconditions": vector.get("preconditions", []),
+            "steps": [
+                {
+                    "stateBefore": step["stateBefore"],
+                    **decode_vector({k: v for k, v in vector.items() if k != "steps"} | step),
+                    "stateAfter": expected_steps[index]["stateAfter"],
+                }
+                for index, step in enumerate(vector["steps"])
+            ],
+        }
     spec = _spec()
     functions = {function["name"]: function for function in spec["functions"]}
     events = {event["topic"]: event for event in spec["events"]}

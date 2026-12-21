@@ -93,6 +93,8 @@ mod governance_test;
 mod incident_drill_test;
 
 #[cfg(test)]
+mod lineage_proof_test;
+#[cfg(test)]
 mod lineage_test;
 
 #[cfg(test)]
@@ -120,7 +122,10 @@ mod sponsor_test;
 mod template_migration_test;
 mod template_registry_test;
 #[cfg(test)]
+mod upgrade_rehearsal_test;
+#[cfg(test)]
 mod vesting_test;
+mod ttl_test;
 
 #[cfg(test)]
 mod withdraw_many_test;

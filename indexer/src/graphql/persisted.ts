@@ -125,3 +125,30 @@ export const PERSISTED_QUERY_IDS = Object.keys(PERSISTED_QUERIES);
 export function getPersistedQuery(queryId: string): PersistedQueryDefinition | undefined {
   return PERSISTED_QUERIES[queryId];
 }
+
+/**
+ * Persisted-subscription allowlist (#894), same discipline as the queries
+ * above: `GET /graphql/subscribe` takes a `queryId` and variables, never
+ * subscription text. Variables are the scope (`streamId` or `address`) plus an
+ * optional `types` filter. Keep each entry inside the depth/complexity limits;
+ * the setup cost is charged once per subscription.
+ */
+const LIFECYCLE_FIELDS = "id seq eventId streamId type ledger ledgerClosedAt payload";
+export const PERSISTED_SUBSCRIPTIONS: Record<string, string> = {
+  StreamLifecycle: `
+    subscription StreamLifecycle($streamId: ID!, $types: [String!]) {
+      streamLifecycle(streamId: $streamId, types: $types) { ${LIFECYCLE_FIELDS} }
+    }`,
+  AddressLifecycle: `
+    subscription AddressLifecycle($address: String!, $types: [String!]) {
+      addressLifecycle(address: $address, types: $types) { ${LIFECYCLE_FIELDS} }
+    }`,
+};
+
+export const PERSISTED_SUBSCRIPTION_IDS = Object.keys(PERSISTED_SUBSCRIPTIONS);
+
+export function getPersistedSubscription(queryId: string): string | undefined {
+  return Object.prototype.hasOwnProperty.call(PERSISTED_SUBSCRIPTIONS, queryId)
+    ? PERSISTED_SUBSCRIPTIONS[queryId]
+    : undefined;
+}

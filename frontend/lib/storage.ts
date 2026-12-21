@@ -44,8 +44,74 @@ export function saveTelemetryConsent(enabled: boolean): void {
   telemetryConsentSubscribers.forEach((subscriber) => subscriber());
 }
 
+const dustDismissKey = (address: string) =>
+  `streampay:${NETWORK_LABEL}:${address}:dustDismissals`;
+
 const keyFor = (address: string) =>
   `streampay:${NETWORK_LABEL}:${address}:streamIds`;
+
+/** Dismissals/snoozes for dust suggestions, asset -> expiry (ms epoch). */
+export function loadDustDismissals(address: string): Record<string, number> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(dustDismissKey(address));
+    return raw ? (JSON.parse(raw) as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveDustDismissals(
+  address: string,
+  value: Record<string, number>
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(dustDismissKey(address), JSON.stringify(value));
+  } catch {
+    // ignore
+  }
+}
+
+export function snoozeDustSuggestion(
+  address: string,
+  asset: string,
+  until: number
+): void {
+  const current = loadDustDismissals(address);
+  current[asset] = until;
+  saveDustDismissals(address, current);
+}
+
+export function dismissDustSuggestion(
+  address: string,
+  asset: string,
+  periodMs: number = Number.POSITIVE_INFINITY
+): void {
+  const until =
+    Number.isFinite(periodMs) ? Date.now() + periodMs : Number.MAX_SAFE_INTEGER;
+  snoozeDustSuggestion(address, asset, until);
+}
+
+export function isDustDismissed(
+  address: string,
+  asset: string,
+  now: number = Date.now()
+): boolean {
+  const current = loadDustDismissals(address);
+  const until = current[asset];
+  if (until === undefined) return false;
+  if (until >= Number.MAX_SAFE_INTEGER) return true;
+  return now < until;
+}
+
+export function clearDustDismissal(address: string, asset: string): void {
+  const current = loadDustDismissals(address);
+  delete current[asset];
+  saveDustDismissals(address, current);
+}
+
+
 
 /** Stream ids previously saved for this address (oldest first). */
 export function loadStreamIds(address: string): string[] {

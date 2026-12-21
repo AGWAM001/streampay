@@ -6,7 +6,20 @@ import type { AnalyticsMetrics } from "./metrics.js";
 import type { AnalyticsRefresher } from "./refresh.js";
 import { generateStatementBundle, StatementError } from "./statement.js";
 import type { AnalyticsStore } from "./store.js";
-import { VIEW_HELP, type ReadGate, type ViewName } from "./types.js";
+import {
+  COHORT_EXPORT_SCHEMA,
+  COHORT_GRANULARITIES,
+  COHORT_KINDS,
+  DEFAULT_COHORT_PERIODS,
+  MAX_COHORT_PERIODS,
+  VIEW_HELP,
+  type CohortFunnelData,
+  type CohortGranularity,
+  type CohortKind,
+  type CohortRetentionData,
+  type ReadGate,
+  type ViewName,
+} from "./types.js";
 
 /** Signing and tenant-ownership configuration for auditable statements (#829). */
 export interface StatementsApiConfig {
@@ -55,6 +68,69 @@ function queryText(raw: unknown, name: string): string | undefined {
   return raw.trim();
 }
 
+function parseGranularity(raw: unknown): CohortGranularity {
+  const value = raw === undefined ? "week" : raw;
+  if (typeof value !== "string" || !(COHORT_GRANULARITIES as readonly string[]).includes(value)) {
+    throw new RouteError(400, "granularity must be week or month");
+  }
+  return value as CohortGranularity;
+}
+
+function parseKind(raw: unknown): CohortKind | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string" || !(COHORT_KINDS as readonly string[]).includes(raw)) {
+    throw new RouteError(400, "kind must be sender, recipient or stream");
+  }
+  return raw as CohortKind;
+}
+
+function parseFormat(raw: unknown): "json" | "csv" {
+  if (raw === undefined) return "json";
+  if (raw !== "json" && raw !== "csv") {
+    throw new RouteError(400, "format must be json or csv");
+  }
+  return raw;
+}
+
+function csvCell(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  const text = typeof value === "boolean" ? (value ? "true" : "false") : String(value);
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function toCsv(columns: string[], rows: Array<Record<string, unknown>>): string {
+  const lines = [columns.join(",")];
+  for (const row of rows) lines.push(columns.map((column) => csvCell(row[column])).join(","));
+  return `${lines.join("\n")}\n`;
+}
+
+const RETENTION_CSV_COLUMNS = [
+  "schema_version", "granularity", "kind", "token", "cohort_start_ms", "period_index",
+  "cohort_size", "active_count", "claiming_count", "active_rate", "claiming_rate",
+  "partial_period", "suppressed",
+];
+
+const FUNNEL_CSV_COLUMNS = [
+  "schema_version", "granularity", "token", "cohort_start_ms", "cohort_size", "streams_created",
+  "streams_first_claimed", "streams_completed", "streams_cancelled", "streams_expired", "streams_active",
+  "conversion_created_to_first_claim", "conversion_first_claim_to_completed", "completion_rate",
+  "cancellation_rate", "median_time_to_first_claim_ms", "partial_period", "suppressed",
+];
+
+function retentionCsv(data: CohortRetentionData): string {
+  return toCsv(
+    RETENTION_CSV_COLUMNS,
+    data.rows.map((row) => ({ schema_version: data.schema_version, ...row })),
+  );
+}
+
+function funnelCsv(data: CohortFunnelData): string {
+  return toCsv(
+    FUNNEL_CSV_COLUMNS,
+    data.rows.map((row) => ({ schema_version: data.schema_version, ...row })),
+  );
+}
+
 function readGate(req: express.Request): ReadGate {
   return {
     minLedger: queryInt(req.query["min_ledger"], "min_ledger"),
@@ -91,6 +167,39 @@ async function serveGated<T>(
     });
   }
   return sendJson(res, 200, { view, data: result.data, staleness: result.staleness, waited_ms: result.waited_ms });
+}
+
+async function serveCohort<T>(
+  res: express.Response,
+  store: AnalyticsStore,
+  metrics: AnalyticsMetrics,
+  view: ViewName,
+  gate: ReadGate,
+  format: "json" | "csv",
+  filename: string,
+  read: () => T,
+  csv: (data: T) => string,
+): Promise<express.Response> {
+  const result = await store.readGated(view, gate, read);
+  metrics.observeGate(result.ok ? "served" : "waited_out", result.waited_ms);
+  if (!result.ok) {
+    return sendJson(res, 503, {
+      code: "stale_view",
+      error: "the requested view did not reach the required freshness before the wait expired",
+      view,
+      staleness: result.staleness,
+      waited_ms: result.waited_ms,
+    });
+  }
+  const data = result.data as T;
+  if (format === "csv") {
+    res.status(200);
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}.csv"`);
+    res.setHeader("X-Analytics-Schema", COHORT_EXPORT_SCHEMA);
+    return res.send(csv(data));
+  }
+  return sendJson(res, 200, { view, data, staleness: result.staleness, waited_ms: result.waited_ms });
 }
 
 /** Register the materialized-view and recovery surface. */
@@ -388,6 +497,57 @@ export function registerAnalyticsRoutes(app: express.Express, store: AnalyticsSt
         return res.status(200).type("application/json").send(bundle.files["statement.json"]);
       }
       return sendJson(res, 200, bundle);
+    })
+  );
+
+  app.get(
+    "/api/analytics/cohorts/retention",
+    route(async (req, res) => {
+      const unavailable = disabled(res);
+      if (unavailable) return unavailable;
+      const granularity = parseGranularity(req.query["granularity"]);
+      const token = queryText(req.query["token"], "token");
+      const kind = parseKind(req.query["kind"]);
+      const periods = queryInt(req.query["periods"], "periods") ?? DEFAULT_COHORT_PERIODS;
+      if (periods < 1 || periods > MAX_COHORT_PERIODS) {
+        throw new RouteError(400, `periods must be between 1 and ${MAX_COHORT_PERIODS}`);
+      }
+      const format = parseFormat(req.query["format"]);
+      const gate = readGate(req);
+      return serveCohort(
+        res,
+        store,
+        api.metrics,
+        "cohort_retention",
+        gate,
+        format,
+        `cohort-retention-${granularity}`,
+        () => store.readCohortRetention({ granularity, token, kind, periods }),
+        retentionCsv,
+      );
+    })
+  );
+
+  app.get(
+    "/api/analytics/cohorts/funnel",
+    route(async (req, res) => {
+      const unavailable = disabled(res);
+      if (unavailable) return unavailable;
+      const granularity = parseGranularity(req.query["granularity"]);
+      const token = queryText(req.query["token"], "token");
+      const format = parseFormat(req.query["format"]);
+      const gate = readGate(req);
+      return serveCohort(
+        res,
+        store,
+        api.metrics,
+        "cohort_funnel",
+        gate,
+        format,
+        `cohort-funnel-${granularity}`,
+        () => store.readCohortFunnel({ granularity, token }),
+        funnelCsv,
+      );
     })
   );
 

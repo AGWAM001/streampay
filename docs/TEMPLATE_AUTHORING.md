@@ -7,6 +7,7 @@ This guide explains how to propose, review, approve, and instantiate reusable St
 ## 1. Template fields
 
 The contract's `StreamTemplate` is defined in [`types.rs`](../contracts/stream-types/src/types.rs) (template logic in [`templates.rs`](../contracts/stream-admin/src/templates.rs)).
+The contract's `StreamTemplate` is defined in [`templates.rs`](../contracts/stream-types/src/types.rs).
 
 | Field | Meaning | Authoring guidance |
 |---|---|---|

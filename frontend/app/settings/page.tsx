@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import SettingsNav from "@/components/SettingsNav";
 import ThemeToggle from "@/components/ThemeToggle";
+import PersonalTemplateLibrary from "@/components/PersonalTemplateLibrary";
 import { useT } from "@/lib/i18n/provider";
 import { useWallet } from "@/lib/wallet-context";
 import { reopenOnboarding } from "@/lib/recipient-onboarding";
@@ -31,7 +32,10 @@ export default function SettingsPage() {
         <h1>{t("settings.title")}</h1>
         <p className="muted">{t("settings.description")}</p>
       </header>
-      <ThemeToggle />
+      <div style={{ marginBottom: 24 }}>
+        <ThemeToggle />
+      </div>
+      <PersonalTemplateLibrary />
 
       <section className="card" aria-labelledby="reopen-onboarding-title" style={{ marginTop: 20 }}>
         <h2 id="reopen-onboarding-title" style={{ marginTop: 0 }}>

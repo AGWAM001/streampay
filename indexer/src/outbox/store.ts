@@ -479,6 +479,69 @@ export class OutboxStore {
     }));
   }
 
+  /**
+   * Journal rows for one stream, or for every stream an address is party to
+   * (sender or recipient), restricted to `names`, oldest first, retracted rows
+   * excluded. Backs GraphQL subscription catch-up/resume (#894): the same
+   * journal and `seq` cursor as `replayEvents`/`journalAfterSeq`, with the scope
+   * and name filters pushed into SQL so a resume never scans unrelated events.
+   */
+  journalForScopeAfterSeq(query: {
+    streamId?: string;
+    address?: string;
+    names: readonly string[];
+    afterSeq: number;
+    limit: number;
+  }): JournalRow[] {
+    if (query.names.length === 0) return [];
+    const marks = query.names.map(() => "?").join(", ");
+    const scopeSql =
+      query.streamId !== undefined
+        ? "o.stream_id = ?"
+        : "o.stream_id IN (SELECT stream_id FROM streams WHERE sender = ? OR recipient = ?)";
+    const scopeArgs = query.streamId !== undefined ? [query.streamId] : [query.address, query.address];
+    const rows = this.db
+      .prepare(
+        `SELECT o.seq, o.event_id, o.stream_id, o.name, o.ledger, o.ledger_cursor, o.payload,
+                COALESCE(e.ledger_closed_at, o.ingested_at) AS ledger_closed_at
+         FROM outbox_events o LEFT JOIN events e ON e.id = o.event_id
+         WHERE ${scopeSql} AND o.name IN (${marks}) AND o.seq > ? AND o.retracted_at IS NULL
+         ORDER BY o.seq ASC LIMIT ?`
+      )
+      .all(...scopeArgs, ...query.names, query.afterSeq, query.limit) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      seq: Number(row.seq),
+      event_id: String(row.event_id),
+      stream_id: row.stream_id === null || row.stream_id === undefined ? null : String(row.stream_id),
+      name: String(row.name),
+      ledger: Number(row.ledger),
+      ledger_cursor: String(row.ledger_cursor),
+      ledger_closed_at: String(row.ledger_closed_at),
+      payload: this.parsePayload(row.payload),
+    }));
+  }
+
+  /**
+   * The stream's deposit as the journal had it just before `seq`: the latest
+   * `stream_created` / `stream_topped_up` row below it. Lets a subscription
+   * decide deterministically whether a withdrawal settled the stream, both
+   * live and on replay (the contract emits no "completed" event).
+   */
+  depositBeforeSeq(streamId: string, seq: number): string | null {
+    const row = this.db
+      .prepare(
+        `SELECT name, payload FROM outbox_events
+         WHERE stream_id = ? AND seq < ? AND retracted_at IS NULL
+           AND name IN ('stream_created', 'stream_topped_up')
+         ORDER BY seq DESC LIMIT 1`
+      )
+      .get(streamId, seq) as { name: string; payload: unknown } | undefined;
+    if (!row) return null;
+    const payload = this.parsePayload(row.payload);
+    const value = row.name === "stream_created" ? payload.deposit : payload.new_deposit;
+    return value === undefined || value === null ? null : String(value);
+  }
+
   /** Highest journal row that has not been retracted. */
   journalTip(): { seq: number; ledger: number } {
     const row = this.db

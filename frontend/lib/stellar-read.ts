@@ -141,6 +141,102 @@ export async function readAvailable(streamId: string): Promise<bigint> {
   return BigInt(scValToNative(retval) as bigint);
 }
 
+/**
+ * Outcome of reading a stream for the read-only public share route (#906).
+ * Separates not-found, archived/expired ledger state, and RPC outages so the
+ * page renders an honest state instead of a generic error or endless spinner.
+ */
+export type PublicStreamReadResult =
+  | { status: "ok"; stream: StreamView; available: string }
+  | { status: "not-found" }
+  | { status: "archived"; reason?: string }
+  | { status: "unavailable"; reason: string };
+
+const PUBLIC_STREAM_CACHE_TTL_MS = 15_000;
+const publicStreamCache = new Map<
+  string,
+  { expiresAt: number; result: PublicStreamReadResult }
+>();
+
+/**
+ * Reads a stream for `/share/[ref]` with a short in-memory TTL cache so
+ * crawlers and link-preview bots do not hammer Soroban RPC.
+ */
+export async function readPublicStream(
+  streamId: string
+): Promise<PublicStreamReadResult> {
+  const cacheKey = `${NETWORK}:${CONTRACT_ID}:${streamId}`;
+  const now = Date.now();
+  const cached = publicStreamCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.result;
+  }
+
+  let result: PublicStreamReadResult;
+  try {
+    const server = new rpc.Server(RPC_URL);
+    const tx = new TransactionBuilder(DUMMY_SOURCE, {
+      fee: "100",
+      networkPassphrase: NETWORK,
+    })
+      .addOperation(contract().call("get_stream", u64(streamId)))
+      .setTimeout(30)
+      .build();
+    const simulated = await server.simulateTransaction(tx);
+
+    if (rpc.Api.isSimulationError(simulated)) {
+      const errText = simulated.error ?? "";
+      if (/archiv|expir|ttl|restor/i.test(errText)) {
+        result = { status: "archived", reason: errText };
+      } else {
+        result = { status: "not-found" };
+      }
+    } else if (
+      "restorePreamble" in simulated &&
+      Boolean(simulated.restorePreamble)
+    ) {
+      result = { status: "archived" };
+    } else if (!simulated.result?.retval) {
+      result = { status: "not-found" };
+    } else {
+      const stream = toStreamView(
+        scValToNative(simulated.result.retval) as Record<string, unknown>
+      );
+      if (
+        stream.status.toLowerCase() === "archived" ||
+        stream.status.toLowerCase() === "expired"
+      ) {
+        result = { status: "archived" };
+      } else {
+        let available = "0";
+        try {
+          const availVal = await simulateRead("available", [u64(streamId)]);
+          if (availVal) {
+            available = String(BigInt(scValToNative(availVal) as bigint));
+          }
+        } catch {
+          available = "0";
+        }
+        result = { status: "ok", stream, available };
+      }
+    }
+  } catch (err) {
+    result = {
+      status: "unavailable",
+      reason: err instanceof Error ? err.message : String(err),
+    };
+  }
+
+  // Cache ok / not-found / archived results briefly; do not cache transient RPC failures.
+  if (result.status !== "unavailable") {
+    publicStreamCache.set(cacheKey, {
+      expiresAt: now + PUBLIC_STREAM_CACHE_TTL_MS,
+      result,
+    });
+  }
+  return result;
+}
+
 /** Serializable approved-template view (bigint fields as strings). */
 export interface ApprovedTemplateView {
   id: number; version: number; token: string; durationSeconds: string;
@@ -168,6 +264,24 @@ export async function readApprovedTemplate(
       useOracle: Boolean(raw.use_oracle), minDeposit: String(raw.min_deposit),
       maxDeposit: String(raw.max_deposit),
     };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reads the highest approved version for `templateId` from the contract
+ * (`get_latest_template_version`). Returns `null` when RPC/simulation fails
+ * so callers can distinguish an unverified state from a confirmed version.
+ */
+export async function readLatestTemplateVersion(
+  templateId: number
+): Promise<number | null> {
+  try {
+    const retval = await simulateReadStrict("get_latest_template_version", [u32(templateId)]);
+    if (!retval) return null;
+    const latest = Number(scValToNative(retval));
+    return Number.isFinite(latest) ? latest : null;
   } catch {
     return null;
   }

@@ -34,6 +34,25 @@ export interface FeeObserverOptions {
  * Polls `getFeeStats` and reports snapshots. Overlapping polls are coalesced,
  * so a slow RPC never queues requests.
  */
+/** True only for http:// URLs on local development hosts. */
+export function isLocalHttpUrl(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:") return false;
+  const host = parsed.hostname.toLowerCase();
+  return (
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "::1" ||
+    host === "[::1]" ||
+    host.endsWith(".local")
+  );
+}
+
 export class FeeObserver {
   private readonly server: rpc.Server;
   private readonly pollMs: number;
@@ -42,7 +61,12 @@ export class FeeObserver {
   private inflight = false;
 
   constructor(private readonly options: FeeObserverOptions) {
-    this.server = new rpc.Server(options.rpcUrl);
+    // The SDK rejects HTTP endpoints unless explicitly opted in. Only local
+    // development hosts (localhost / loopback / *.local) get the exception,
+    // for local RPC mocks; a remote http:// RPC URL stays rejected.
+    this.server = new rpc.Server(options.rpcUrl, {
+      allowHttp: isLocalHttpUrl(options.rpcUrl),
+    });
     this.pollMs = options.pollMs ?? DEFAULT_POLL_MS;
   }
 

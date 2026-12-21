@@ -13,6 +13,8 @@ import { AnomalyStore } from "./anomaly/store.js";
 import { AnalyticsStore, type AnalyticsOptions } from "./analytics/store.js";
 import { ApiKeyStore } from "./apikeys/store.js";
 import { RetentionManager, type RetentionConfig } from "./retention.js";
+import { OfframpStore } from "./offramp/store.js";
+import { ReportStore } from "./reports/store.js";
 import { globalIndexerTracer, traceCorrelationRegistry } from "./telemetry.js";
 
 export interface IngestSummary {
@@ -51,6 +53,10 @@ export class StreamStore extends EventEmitter {
   readonly apiKeys: ApiKeyStore;
   /** Offchain data retention, redaction, and erasure manager (#807). */
   readonly retention: RetentionManager;
+  /** Durable SEP-24 off-ramp status tracking (issue #772). */
+  readonly offramp: OfframpStore;
+  /** Scheduled operator period-summary report metadata and storage (issue #872). */
+  readonly reports: ReportStore;
 
   constructor(path: string, options: StreamStoreOptions = {}) {
     super();
@@ -107,6 +113,8 @@ export class StreamStore extends EventEmitter {
     this.analytics = new AnalyticsStore(this.db, this.outbox, options.analytics ?? {});
     this.apiKeys = new ApiKeyStore(this.db);
     this.retention = new RetentionManager(this.db, options.retention ?? {});
+    this.offramp = new OfframpStore(this.db);
+    this.reports = new ReportStore(this.db);
     this.allowNullStreamId();
   }
 
@@ -387,7 +395,6 @@ export class StreamStore extends EventEmitter {
         }
       }
 
-      const d = event.data;
       // The projection is keyed by stream id, so it runs only for the events the
       // registry says are about a stream. A stream-less event is journalled,
       // retracted-safe, dispatched to subscribers by name — and touches no
@@ -399,101 +406,45 @@ export class StreamStore extends EventEmitter {
         return { duplicate: false, projectionSkipped: true };
       }
       const existing = this.db.prepare("SELECT * FROM streams WHERE stream_id = ?").get(event.streamId) as Record<string, unknown> | undefined;
-      const get = (key: string): string | null => d[key] === undefined || d[key] === null ? null : String(d[key]);
-      const patch: Partial<Stream & { cancelled_by?: string | null; recipient_amount?: string | null; sender_amount?: string | null }> = {
-        lastLedger: event.ledger,
-        updatedAt: event.ledgerClosedAt,
-      };
-
-      switch (event.name) {
-        // Registry-known event keys (schemas/events/registry.json), via the
-        // generated table so a renamed key fails typecheck here.
-        case EVENT_KEYS.StreamCreated:
-          Object.assign(patch, {
-            sender: get("sender"),
-            recipient: get("recipient"),
-            token: get("token"),
-            deposit: get("deposit"),
-            startTime: get("start_time"),
-            endTime: get("end_time"),
-            cancelable: Boolean(d.cancelable),
-            status: "active",
-            withdrawn: "0",
-          });
-          break;
-        case EVENT_KEYS.Withdrawn:
-          patch.withdrawn = get("withdrawn_total") ?? (existing?.withdrawn as string | undefined) ?? "0";
-          break;
-        case EVENT_KEYS.StreamToppedUp:
-          patch.deposit = get("new_deposit") ?? (existing?.deposit as string | undefined) ?? null;
-          break;
-        case EVENT_KEYS.StreamCancelled: {
-          patch.status = "cancelled";
-          patch.cancelled_by = get("cancelled_by") ?? (existing?.cancelled_by as string | undefined) ?? null;
-          patch.recipient_amount = get("recipient_amount") ?? (existing?.recipient_amount as string | undefined) ?? null;
-          patch.sender_amount = get("sender_amount") ?? (existing?.sender_amount as string | undefined) ?? null;
-          if (patch.recipient_amount) {
-            const prevWithdrawn = BigInt((existing?.withdrawn as string) ?? "0");
-            patch.withdrawn = (prevWithdrawn + BigInt(patch.recipient_amount)).toString();
-          }
-          break;
-        }
-        case "stream_paused": patch.status = "paused"; break;
-        case "stream_resumed": patch.status = "active"; break;
-        // Refund routing changes only where the unstreamed remainder is paid.
-        // Accrual, the recipient and the sender role are untouched, so nothing
-        // else in the row is patched — and the routing is not a discoverable
-        // role, so it never enters `listAddress`.
-        case "stream_refund_target_changed":
-          patch.refund_target = get("new_target");
-          break;
+      const row = this.projectRow(event, existing);
+      if (row === undefined) {
         // The event is still journalled; only the projection ignores it.
-        default:
-          dbSpan.setStatus("OK");
-          dbSpan.end();
-          ingestSpan.setStatus("OK");
-          return { duplicate: false, projectionSkipped: false };
+        dbSpan.setStatus("OK");
+        dbSpan.end();
+        ingestSpan.setStatus("OK");
+        return { duplicate: false, projectionSkipped: false };
       }
 
-      const current = existing ?? {};
-      const row = {
-        stream_id: event.streamId,
-        sender: patch.sender ?? current.sender ?? null,
-        recipient: patch.recipient ?? current.recipient ?? null,
-        token: patch.token ?? current.token ?? null,
-        deposit: patch.deposit ?? current.deposit ?? null,
-        withdrawn: patch.withdrawn ?? current.withdrawn ?? "0",
-        start_time: patch.startTime ?? current.start_time ?? null,
-        end_time: patch.endTime ?? current.end_time ?? null,
-        cancelable: patch.cancelable === undefined ? current.cancelable ?? null : Number(patch.cancelable),
-        status: patch.status ?? current.status ?? "active",
-        cancelled_by: patch.cancelled_by ?? current.cancelled_by ?? null,
-        recipient_amount: patch.recipient_amount ?? current.recipient_amount ?? null,
-        sender_amount: patch.sender_amount ?? current.sender_amount ?? null,
-        refund_target: patch.refund_target ?? current.refund_target ?? null,
-        last_ledger: event.ledger,
-        updated_at: event.ledgerClosedAt,
-      };
+      // Order-independent convergence (#893). The incremental path below is only
+      // correct for an event at or past the stream's committed ledger. Two
+      // deliveries break that and are repaired by re-folding the stream's
+      // journal in (ledger, id) order — the state a clean in-order ingest
+      // reaches: a *late* event (older than the row), and the *first* event
+      // seen for a stream (which may be a cancel/withdraw that outran its
+      // create). A stream with no journalled `stream_created` gets no row at
+      // all, so a gap that swallowed the create never leaves a phantom partial
+      // stream; the create landing later folds everything that was waiting.
+      const late = existing !== undefined && event.ledger < Number(existing.last_ledger);
+      if (existing === undefined || late) {
+        const folded = this.foldStreamJournal(event.streamId);
+        if (folded !== undefined) this.upsertProjection(folded, false);
+        dbSpan.setStatus("OK");
+        dbSpan.end();
+        ingestSpan.setStatus("OK");
+        return { duplicate: false, projectionSkipped: late || folded === undefined };
+      }
 
       // Monotonic projection: `WHERE excluded.last_ledger >= streams.last_ledger`
-      // makes the upsert a no-op for an event older than the state already
-      // committed for this stream, so an out-of-order or late delivery can never
-      // rewind status/deposit/withdrawn. Events in the same ledger as the
-      // current state still apply (>=), because one ledger can hold several
-      // events for one stream and they must land in order within it.
-      const upsert = this.db.prepare(`INSERT INTO streams(stream_id,sender,recipient,token,deposit,withdrawn,start_time,end_time,cancelable,status,cancelled_by,recipient_amount,sender_amount,refund_target,last_ledger,updated_at)
-        VALUES(@stream_id,@sender,@recipient,@token,@deposit,@withdrawn,@start_time,@end_time,@cancelable,@status,@cancelled_by,@recipient_amount,@sender_amount,@refund_target,@last_ledger,@updated_at)
-        ON CONFLICT(stream_id) DO UPDATE SET sender=excluded.sender, recipient=excluded.recipient, token=excluded.token,
-        deposit=excluded.deposit, withdrawn=excluded.withdrawn, start_time=excluded.start_time, end_time=excluded.end_time,
-        cancelable=excluded.cancelable, status=excluded.status, cancelled_by=excluded.cancelled_by,
-        recipient_amount=excluded.recipient_amount, sender_amount=excluded.sender_amount, refund_target=excluded.refund_target,
-        last_ledger=excluded.last_ledger, updated_at=excluded.updated_at
-        WHERE excluded.last_ledger >= streams.last_ledger`).run(row);
+      // keeps the in-order path from ever rewinding a row. Events in the same
+      // ledger as the current state still apply (>=), because one ledger can hold
+      // several events for one stream and they must land in order within it.
+      const upsert = this.upsertProjection(row, true);
 
       dbSpan.setStatus("OK");
       dbSpan.end();
       ingestSpan.setStatus("OK");
       return { duplicate: false, projectionSkipped: upsert.changes === 0 };
+
     } catch (err) {
       ingestSpan.recordException(err);
       ingestSpan.setStatus("ERROR", String(err));
@@ -501,6 +452,120 @@ export class StreamStore extends EventEmitter {
     } finally {
       ingestSpan.end();
     }
+  }
+
+  /**
+   * The row an event produces when applied on top of `existing` (a `streams`
+   * row, or `undefined`). `undefined` means the event does not project.
+   */
+  private projectRow(event: DecodedEvent, existing: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+    const d = event.data;
+    const get = (key: string): string | null => d[key] === undefined || d[key] === null ? null : String(d[key]);
+    const patch: Partial<Stream & { cancelled_by?: string | null; recipient_amount?: string | null; sender_amount?: string | null }> = {
+      lastLedger: event.ledger,
+      updatedAt: event.ledgerClosedAt,
+    };
+
+    switch (event.name) {
+      // Registry-known event keys (schemas/events/registry.json), via the
+      // generated table so a renamed key fails typecheck here.
+      case EVENT_KEYS.StreamCreated:
+        Object.assign(patch, {
+          sender: get("sender"),
+          recipient: get("recipient"),
+          token: get("token"),
+          deposit: get("deposit"),
+          startTime: get("start_time"),
+          endTime: get("end_time"),
+          cancelable: Boolean(d.cancelable),
+          status: "active",
+          withdrawn: "0",
+        });
+        break;
+      case EVENT_KEYS.Withdrawn:
+        patch.withdrawn = get("withdrawn_total") ?? (existing?.withdrawn as string | undefined) ?? "0";
+        break;
+      case EVENT_KEYS.StreamToppedUp:
+        patch.deposit = get("new_deposit") ?? (existing?.deposit as string | undefined) ?? null;
+        break;
+      case EVENT_KEYS.StreamCancelled: {
+        patch.status = "cancelled";
+        patch.cancelled_by = get("cancelled_by") ?? (existing?.cancelled_by as string | undefined) ?? null;
+        patch.recipient_amount = get("recipient_amount") ?? (existing?.recipient_amount as string | undefined) ?? null;
+        patch.sender_amount = get("sender_amount") ?? (existing?.sender_amount as string | undefined) ?? null;
+        if (patch.recipient_amount) {
+          const prevWithdrawn = BigInt((existing?.withdrawn as string) ?? "0");
+          patch.withdrawn = (prevWithdrawn + BigInt(patch.recipient_amount)).toString();
+        }
+        break;
+      }
+      case "stream_paused": patch.status = "paused"; break;
+      case "stream_resumed": patch.status = "active"; break;
+      // Refund routing changes only where the unstreamed remainder is paid.
+      // Accrual, the recipient and the sender role are untouched, so nothing
+      // else in the row is patched — and the routing is not a discoverable
+      // role, so it never enters `listAddress`.
+      case "stream_refund_target_changed":
+        patch.refund_target = get("new_target");
+        break;
+      default:
+        return undefined;
+    }
+
+    const current = existing ?? {};
+    return {
+      stream_id: event.streamId,
+      sender: patch.sender ?? current.sender ?? null,
+      recipient: patch.recipient ?? current.recipient ?? null,
+      token: patch.token ?? current.token ?? null,
+      deposit: patch.deposit ?? current.deposit ?? null,
+      withdrawn: patch.withdrawn ?? current.withdrawn ?? "0",
+      start_time: patch.startTime ?? current.start_time ?? null,
+      end_time: patch.endTime ?? current.end_time ?? null,
+      cancelable: patch.cancelable === undefined ? current.cancelable ?? null : Number(patch.cancelable),
+      status: patch.status ?? current.status ?? "active",
+      cancelled_by: patch.cancelled_by ?? current.cancelled_by ?? null,
+      recipient_amount: patch.recipient_amount ?? current.recipient_amount ?? null,
+      sender_amount: patch.sender_amount ?? current.sender_amount ?? null,
+      refund_target: patch.refund_target ?? current.refund_target ?? null,
+      last_ledger: event.ledger,
+      updated_at: event.ledgerClosedAt,
+    };
+  }
+
+  /**
+   * Rebuilds one stream's row from its journal, applying events in
+   * (ledger, id) order. `undefined` when the journal holds no
+   * `stream_created` for it: nothing is projected before the create.
+   */
+  private foldStreamJournal(streamId: string): Record<string, unknown> | undefined {
+    const rows = this.db
+      .prepare("SELECT name, ledger, ledger_closed_at, payload FROM events WHERE stream_id = ? ORDER BY ledger ASC, id ASC")
+      .all(streamId) as Array<{ name: string; ledger: number; ledger_closed_at: string; payload: string }>;
+    let state: Record<string, unknown> | undefined;
+    for (const r of rows) {
+      if (state === undefined && r.name !== EVENT_KEYS.StreamCreated) continue;
+      const next = this.projectRow(
+        {
+          id: "", pagingToken: "", ledger: Number(r.ledger), ledgerClosedAt: r.ledger_closed_at, contractId: "",
+          name: r.name, streamId, data: JSON.parse(r.payload) as DecodedEvent["data"],
+        },
+        state,
+      );
+      if (next !== undefined) state = next;
+    }
+    return state;
+  }
+
+  private upsertProjection(row: Record<string, unknown>, monotonic: boolean): { changes: number } {
+    return this.db.prepare(`INSERT INTO streams(stream_id,sender,recipient,token,deposit,withdrawn,start_time,end_time,cancelable,status,cancelled_by,recipient_amount,sender_amount,refund_target,last_ledger,updated_at)
+      VALUES(@stream_id,@sender,@recipient,@token,@deposit,@withdrawn,@start_time,@end_time,@cancelable,@status,@cancelled_by,@recipient_amount,@sender_amount,@refund_target,@last_ledger,@updated_at)
+      ON CONFLICT(stream_id) DO UPDATE SET sender=excluded.sender, recipient=excluded.recipient, token=excluded.token,
+      deposit=excluded.deposit, withdrawn=excluded.withdrawn, start_time=excluded.start_time, end_time=excluded.end_time,
+      cancelable=excluded.cancelable, status=excluded.status, cancelled_by=excluded.cancelled_by,
+      recipient_amount=excluded.recipient_amount, sender_amount=excluded.sender_amount, refund_target=excluded.refund_target,
+      last_ledger=excluded.last_ledger, updated_at=excluded.updated_at
+      ${monotonic ? "WHERE excluded.last_ledger >= streams.last_ledger" : ""}`).run(row);
   }
 
   /**

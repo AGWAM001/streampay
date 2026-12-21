@@ -1,4 +1,5 @@
 import express from "express";
+import { randomBytes } from "node:crypto";
 import { Keypair, Networks, nativeToScVal } from "@stellar/stellar-sdk";
 import { decodeEvent } from "./decoder.js";
 import { generateStreamProof } from "./proof.js";
@@ -30,6 +31,15 @@ import {
   encodePollCursor,
   rawEventNamesForTypes,
 } from "./integrations/automation.js";
+import {
+  registerChatRoutes,
+  type ChatApiConfig,
+} from "./integrations/chat/api.js";
+import { createDiscordClient, createSlackClient } from "./integrations/chat/clients.js";
+import { createChatAlertListener } from "./integrations/chat/events.js";
+import { createStreamLookup } from "./integrations/chat/lookup.js";
+import { SqliteChatStore } from "./integrations/chat/store.js";
+import type { ChatPlatform, ChatPlatformClient } from "./integrations/chat/types.js";
 import { sanitizeAttributes, sanitizeError } from "./privacy.js";
 import {
   RetentionConfigError,
@@ -70,8 +80,6 @@ import { AnalyticsMetrics } from "./analytics/metrics.js";
 import { AnalyticsRefresher } from "./analytics/refresh.js";
 import { registerAnalyticsRoutes, type AnalyticsApiConfig } from "./analytics/api.js";
 import { registerAuditSearchRoutes } from "./audit/search.js";
-import { OfframpStore } from "./offramp/store.js";
-import { registerOfframpRoutes } from "./offramp/api.js";
 import { ANALYTICS_ENV, DEFAULT_ANALYTICS_CONFIG } from "./analytics/types.js";
 import { GrpcIndexerServer } from "./grpc/server.js";
 import { loadRotationConfig, rpcAuthHeaders } from "./secrets/config.js";
@@ -80,6 +88,8 @@ import { registerGraphQLRoutes, type GraphQLHandlerOptions } from "./graphql/ind
 import { registerPayslipRoutes, type PayslipApiConfig } from "./payslip-api.js";
 import { TimeTravelError, TimeTravelService, type TimeTravelPolicy } from "./history/time-travel.js";
 import { UsageMeter } from "./apikeys/store.js";
+import { registerOfframpRoutes, type OfframpApiConfig } from "./offramp/api.js";
+import { InMemorySep10TokenVault, OfframpPoller } from "./offramp/poller.js";
 import { apiKeyMiddleware, registerApiKeyRoutes, type ApiKeysApiConfig } from "./apikeys/middleware.js";
 import { WasmPluginHost } from "./wasm/host.js";
 import { PluginDispatcher } from "./wasm/dispatcher.js";
@@ -90,6 +100,15 @@ import {
   buildAuditBundle,
   decodeAuditCursor,
 } from "./audit/audit-export.js";
+import { loadReportConfig } from "./reports/config.js";
+import { ReportLinkKeyring } from "./reports/links.js";
+import { ReportMetrics } from "./reports/metrics.js";
+import { ReportScheduler } from "./reports/scheduler.js";
+import { registerReportRoutes, type ReportsApiConfig } from "./reports/api.js";
+import { StatusService, RateLimiter } from "./status/service.js";
+import { registerStatusRoutes } from "./status/http.js";
+import { StoreStatusCollector } from "./status/collector.js";
+import { productionStatusNotifierFromEnv } from "./status/notifier.js";
 
 /** Express types a path parameter as `string | string[]`; routes take one id. */
 function routeId(req: express.Request, name = "id"): string {
@@ -338,6 +357,21 @@ export interface HistoryOptions {
 }
 
 type FeatureApiConfig = WebhookApiConfig | AnomalyApiConfig | AnalyticsApiConfig;
+type StatusApiConfig = { service: StatusService; rateLimiter?: RateLimiter };
+/**
+ * Trailing feature configs were appended one PR at a time, so callers
+ * written against an earlier signature pass e.g. the reports or chat
+ * config in what is now the backfill slot. The trailing slots therefore
+ * accept any of these shapes and createApp reassigns by shape below;
+ * the canonical order is payslip, backfill, offramp, reports, chat, status.
+ */
+type TrailingApiConfig =
+  | PayslipApiConfig
+  | BackfillManager
+  | Omit<OfframpApiConfig, "store">
+  | ReportsApiConfig
+  | ChatApiConfig
+  | StatusApiConfig;
 type OptionalApiConfig = GraphQLHandlerOptions | WasmOptions | HistoryOptions | FeatureApiConfig;
 
 function isWebhookApiConfig(value: OptionalApiConfig | undefined): value is WebhookApiConfig {
@@ -372,8 +406,12 @@ export function createApp(
   analyticsApi?: AnalyticsApiConfig,
   apiKeysApi?: ApiKeysApiConfig,
   auditExport?: AuditExportConfig,
-  payslipApi?: PayslipApiConfig,
-  backfillManager?: BackfillManager
+  payslipApi?: PayslipApiConfig | TrailingApiConfig,
+  backfillManager?: BackfillManager | TrailingApiConfig,
+  offrampApi?: Omit<OfframpApiConfig, "store"> | TrailingApiConfig,
+  reportsApi?: ReportsApiConfig | TrailingApiConfig,
+  chatApi?: ChatApiConfig | TrailingApiConfig,
+  statusApi?: StatusApiConfig | TrailingApiConfig
 ): express.Express {
   // Before the upstream transports were added, slots 8–10 held the webhook,
   // anomaly and analytics configs. Recognise those shapes while retaining the
@@ -387,9 +425,38 @@ export function createApp(
   if (isFeatureApiConfig(wasmOptions)) wasmOptions = undefined;
   if (isFeatureApiConfig(historyOptions)) historyOptions = undefined;
 
+  // Reassign trailing configs passed in an older slot position (see
+  // TrailingApiConfig). Shape keys are disjoint across these configs:
+  // payslip=networkPassphrase, backfill=jobs+checkpoints,
+  // offramp=vault/dnsLookup/lifetimeMs/allowHttpTransferServer/streamLookup,
+  // reports=keyring+storageDir, chat=stateSecret+lookup, status=service.
+  {
+    const trailing = [payslipApi, backfillManager, offrampApi, reportsApi, chatApi, statusApi];
+    const has = (v: unknown, ...keys: string[]): boolean =>
+      v !== null && typeof v === "object" && keys.every((k) => k in (v as object));
+    const pick = <T,>(...keySets: string[][]): T | undefined =>
+      trailing.find((v) => keySets.some((keys) => has(v, ...keys))) as T | undefined;
+    payslipApi = pick<PayslipApiConfig>(["networkPassphrase"]);
+    backfillManager = pick<BackfillManager>(["jobs", "checkpoints"]);
+    offrampApi = pick<Omit<OfframpApiConfig, "store">>(
+      ["vault"], ["dnsLookup"], ["lifetimeMs"], ["allowHttpTransferServer"], ["streamLookup"], ["apiKey"],
+    );
+    reportsApi = pick<ReportsApiConfig>(["keyring", "storageDir"]);
+    chatApi = pick<ChatApiConfig>(["stateSecret", "lookup"]);
+    statusApi = pick<StatusApiConfig>(["service"]);
+  }
+
   const app = express();
   app.set("trust proxy", analyticsApi?.trustProxyHops ?? 0);
-  app.use(express.json());
+  // Keep the exact request bytes for platform signature verification
+  // (Discord signs timestamp + raw body); parsed JSON is unchanged.
+  app.use(
+    express.json({
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: string }).rawBody = buf.toString("utf8");
+      },
+    }),
+  );
 
   // Scoped API keys (#811): when configured, every non-allow-listed route
   // requires a key carrying the route's scope, inside its per-key rate
@@ -644,16 +711,18 @@ export function createApp(
   // Resumable backfill progress API (issue #892): start bounded ledger-range
   // backfills, poll progress/ETA/gaps, list bounded history, and cancel.
   // Operator surface: with API-key enforcement on, the scope map requires
-  // operator:admin; with enforcement off, mutating start/cancel routes fail
-  // closed (same pattern as requireRetentionOperator) instead of letting an
-  // unauthenticated caller start or cancel another tenant's backfill.
+  // operator:admin; with enforcement off, every backfill route (reads
+  // included) fails closed (same pattern as requireRetentionOperator)
+  // instead of letting an unauthenticated caller start, cancel, list or
+  // inspect another tenant's backfill. Reads are additionally scoped to
+  // the authenticated principal's tenant.
   const backfillAuthEnforced = apiKeysApi !== undefined && apiKeysApi.enabled !== false;
   const requireBackfillOperator: express.RequestHandler = (req, res, next) => {
     if (backfillAuthEnforced && req.apiKeyPrincipal) return next();
     return res.status(403).json({
       code: "backfill_auth_not_configured",
       error:
-        "backfill start/cancel routes require API-key enforcement: set INDEXER_API_KEYS_ENABLED=1 and present an operator:admin key",
+        "backfill routes require API-key enforcement: set INDEXER_API_KEYS_ENABLED=1 and present an operator:admin key",
       required_scope: "operator:admin",
     });
   };
@@ -698,23 +767,37 @@ export function createApp(
     }
   });
 
-  app.get("/api/ingest/backfill", (req, res) => {
+  app.get("/api/ingest/backfill", requireBackfillOperator, (req, res) => {
     if (!backfillManager) {
       return res.status(503).json({ error: "backfill not configured" });
     }
-    const tenantId = typeof req.query.tenantId === "string" && req.query.tenantId.trim() !== ""
-      ? req.query.tenantId.trim()
-      : undefined;
+    // Tenant comes from the authenticated principal, never the query: a
+    // mismatched tenantId is refused rather than honoured.
+    const principalTenantId = req.apiKeyPrincipal!.tenantId;
+    if (
+      typeof req.query.tenantId === "string" &&
+      req.query.tenantId.trim() !== "" &&
+      req.query.tenantId.trim() !== principalTenantId
+    ) {
+      return res.status(403).json({
+        error: "tenantId does not match authenticated operator principal",
+        code: "tenant_mismatch",
+      });
+    }
     const limit = parseLimit(req.query.limit, 50, 500);
-    return res.json({ jobs: backfillManager.listJobs({ tenantId, limit }) });
+    return res.json({ jobs: backfillManager.listJobs({ tenantId: principalTenantId, limit }) });
   });
 
-  app.get("/api/ingest/backfill/:id", (req, res) => {
+  app.get("/api/ingest/backfill/:id", requireBackfillOperator, (req, res) => {
     if (!backfillManager) {
       return res.status(503).json({ error: "backfill not configured" });
     }
     const status = backfillManager.getStatus(routeId(req));
-    return status ? res.json(status) : res.status(404).json({ error: "backfill job not found" });
+    // Cross-tenant jobs read as missing, so existence cannot be enumerated.
+    if (!status || status.tenantId !== req.apiKeyPrincipal!.tenantId) {
+      return res.status(404).json({ error: "backfill job not found" });
+    }
+    return res.json(status);
   });
 
   app.post("/api/ingest/backfill/:id/cancel", requireBackfillOperator, (req, res) => {
@@ -1026,8 +1109,22 @@ export function createApp(
 
   app.get("/api/outbox/stats", (_req, res) => res.json(store.outbox.stats()));
 
+  // Off-ramp status tracking (#772). The vault is supplied by run() so the
+  // API and the poller share one in-memory token store; a bare createApp
+  // (tests) gets its own, so registration/reads work without a poller.
+  registerOfframpRoutes(app, {
+    store: store.offramp,
+    vault: offrampApi?.vault ?? new InMemorySep10TokenVault(),
+    lifetimeMs: offrampApi?.lifetimeMs,
+    allowHttpTransferServer: offrampApi?.allowHttpTransferServer,
+    dnsLookup: offrampApi?.dnsLookup,
+    // stream_id ownership is verified against the indexer's own stream
+    // parties unless a caller (tests) supplies its own lookup.
+    streamLookup: offrampApi?.streamLookup ?? ((streamId) => store.getStream(streamId)),
+    now: offrampApi?.now,
+  });
+
   if (analyticsApi) registerAnalyticsRoutes(app, store.analytics, analyticsApi);
-  registerOfframpRoutes(app, new OfframpStore(store.db));
 
   // Audit log search (#869): bounded operator search over the event
   // journal, with the analytics bearer token as the legacy credential and
@@ -1036,6 +1133,7 @@ export function createApp(
     apiToken: analyticsApi?.apiToken,
     redactAddresses: historyOptions?.redactAddresses ?? process.env.REDACT_ADDRESSES === "1",
   });
+  if (reportsApi) registerReportRoutes(app, reportsApi);
 
   app.post("/api/outbox/flush", async (_req, res) => {
     if (!outboxDispatcher) return res.status(503).json({ error: "outbox dispatcher not configured" });
@@ -1051,6 +1149,7 @@ export function createApp(
     }
     if (anomalyApi) sections.push(anomalyApi.metrics.render().trimEnd());
     if (analyticsApi && analyticsApi.enabled !== false) sections.push(analyticsApi.metrics.render(store.analytics.snapshot()).trimEnd());
+    if (reportsApi) sections.push(reportsApi.metrics.render(reportsApi.store.storageSnapshot()).trimEnd());
     if (sections.length === 0) sections.push("# no metrics configured");
     res.setHeader("Content-Type", "text/plain; version=0.0.4");
     return res.send(`${sections.join("\n")}\n`);
@@ -1662,6 +1761,18 @@ export function createApp(
     }
   });
 
+  // ── Slack and Discord payroll alert apps (#812) ───────────────────────────
+  if (chatApi) {
+    registerChatRoutes(app, {
+      ...chatApi,
+      adminToken:
+        chatApi.adminToken ??
+        process.env.CHAT_ADMIN_TOKEN?.trim() ??
+        process.env.INDEXER_API_ADMIN_TOKEN?.trim() ??
+        undefined,
+    });
+  }
+
   // ── Anomaly detection API (issue #582) ─────────────────────────────────────
   // Rules are configuration, detections are evidence, and a detection is only
   // as good as the ledger range it cites: every read here is tenant-scoped and
@@ -1975,6 +2086,14 @@ export function createApp(
     });
   }
 
+  // Public status and uptime API (#814): `/api/status`, `/status`,
+  // subscription confirm/unsubscribe and the admin incident routes.
+  if (statusApi) {
+    registerStatusRoutes(app, statusApi.service, {
+      ...(statusApi.rateLimiter ? { rateLimiter: statusApi.rateLimiter } : {}),
+    });
+  }
+
   return app;
 }
 
@@ -2016,6 +2135,7 @@ export async function run(): Promise<void> {
   }
   const analyticsConfig = {
     bucketMs: envInt(ANALYTICS_ENV.bucketMs, DEFAULT_ANALYTICS_CONFIG.bucketMs),
+    cohortMinSize: Math.max(1, envInt(ANALYTICS_ENV.cohortMinSize, DEFAULT_ANALYTICS_CONFIG.cohortMinSize)),
     refreshIntervalMs: envInt(ANALYTICS_ENV.refreshMs, DEFAULT_ANALYTICS_CONFIG.refreshIntervalMs),
     batchSize: envInt(ANALYTICS_ENV.batchSize, DEFAULT_ANALYTICS_CONFIG.batchSize),
     sloMs: envInt(ANALYTICS_ENV.sloMs, DEFAULT_ANALYTICS_CONFIG.sloMs),
@@ -2232,6 +2352,27 @@ export async function run(): Promise<void> {
   const dispatcher = new WebhookDispatcher(store.webhooks, 2000, { metrics: webhookMetrics });
   dispatcher.start();
 
+  // Off-ramp status poller (#772): SEP-10 tokens live only in this vault's
+  // memory — never persisted — so a restart parks auth-bound trackers in
+  // `awaiting_auth` until clients re-supply a token (docs/OFFRAMP.md).
+  const offrampVault = new InMemorySep10TokenVault();
+  const offrampPoller = new OfframpPoller({
+    store: store.offramp,
+    webhooks: store.webhooks,
+    vault: offrampVault,
+    allowHttpTransferServer: process.env.OFFRAMP_ALLOW_HTTP_TRANSFER_SERVER === "1",
+    config: {
+      basePollMs: envInt("OFFRAMP_BASE_POLL_MS", 15_000),
+      maxPollMs: envInt("OFFRAMP_MAX_POLL_MS", 15 * 60_000),
+      maxNotFound: envInt("OFFRAMP_MAX_NOT_FOUND", 5),
+      maxConsecutiveFailures: envInt("OFFRAMP_MAX_CONSECUTIVE_FAILURES", 10),
+      batchSize: envInt("OFFRAMP_POLL_BATCH_SIZE", 25),
+    },
+  });
+  if (process.env.OFFRAMP_POLLING_ENABLED !== "0") {
+    offrampPoller.start(envInt("OFFRAMP_POLL_TICK_MS", 5_000));
+  }
+
   // ── Webhook signing-key rotation (issue #615): the sweep retires a previous
   // key once its overlap window has elapsed. Verification already refuses an
   // expired previous key, so a paused or delayed sweep can only keep a key for
@@ -2285,6 +2426,39 @@ export async function run(): Promise<void> {
     maxDepth: process.env.OUTBOX_MAX_DEPTH ? envInt("OUTBOX_MAX_DEPTH", 1) : undefined,
   });
   outboxDispatcher.start();
+
+  // ── Scheduled operator period-summary reports (issue #872) ────────────────
+  // Off by default (`REPORT_ENABLED` unset). When enabled, generates periodic
+  // aggregate reports from materialized analytics views and delivers signed,
+  // expiring download links through the existing outbox/webhook path.
+  const reportConfig = loadReportConfig(process.env);
+  let reportScheduler: ReportScheduler | undefined;
+  let reportsApi: ReportsApiConfig | undefined;
+  if (reportConfig !== null) {
+    const reportKeyring = new ReportLinkKeyring({
+      currentSecret: reportConfig.signingSecret,
+      previousSecret: reportConfig.previousSigningSecret,
+      previousRetireAtMs: reportConfig.previousRetireAtMs,
+      overlapMs: reportConfig.rotationOverlapMs,
+    });
+    const reportMetrics = new ReportMetrics();
+    reportScheduler = new ReportScheduler({
+      config: reportConfig,
+      analytics: store.analytics,
+      outbox: store.outbox,
+      reports: store.reports,
+      keyring: reportKeyring,
+      metrics: reportMetrics,
+    });
+    reportScheduler.start();
+    reportsApi = {
+      store: store.reports,
+      keyring: reportKeyring,
+      metrics: reportMetrics,
+      storageDir: reportConfig.storageDir,
+      skewSeconds: reportConfig.linkSkewSeconds,
+    };
+  }
 
   // ── WASM plugin filters (#580) ──────────────────────────────────────────
   // Plugins run sandboxed per subscription; a runaway plugin falls back to
@@ -2383,6 +2557,100 @@ export async function run(): Promise<void> {
     maxHistory: envInt("BACKFILL_MAX_HISTORY", DEFAULT_BACKFILL_MAX_HISTORY),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
+  // ── Slack and Discord payroll alert apps (#812) ────────────────────────────
+  // Workspace tokens are encrypted at rest with the same cipher as webhook
+  // secrets; without a configured key an ephemeral key keeps them encrypted
+  // in memory but installations must be re-linked after a restart.
+  const chatCipher = webhookCipher ?? new SecretCipher(randomBytes(32));
+  if (webhookCipher === null) {
+    console.warn(
+      "[indexer] WEBHOOK_SECRET_ENCRYPTION_KEY is unset: chat workspace tokens use an ephemeral key and will not survive restart"
+    );
+  }
+  const chatStore = new SqliteChatStore(store.db, { cipher: chatCipher });
+  const chatClients: Partial<Record<ChatPlatform, ChatPlatformClient>> = {
+    slack: createSlackClient({
+      clientId: process.env.SLACK_CLIENT_ID,
+      clientSecret: process.env.SLACK_CLIENT_SECRET,
+    }),
+    discord: createDiscordClient({
+      clientId: process.env.DISCORD_CLIENT_ID,
+      clientSecret: process.env.DISCORD_CLIENT_SECRET,
+    }),
+  };
+  let chatStateSecret = process.env.CHAT_OAUTH_STATE_SECRET;
+  if (!chatStateSecret) {
+    chatStateSecret = randomBytes(32).toString("hex");
+    console.warn("[indexer] CHAT_OAUTH_STATE_SECRET is unset: OAuth install state is signed with an ephemeral key");
+  }
+  const chatApi: ChatApiConfig = {
+    store: chatStore,
+    lookup: createStreamLookup(store),
+    stateSecret: chatStateSecret,
+    appBaseUrl: process.env.CHAT_OAUTH_BASE_URL ?? process.env.APP_BASE_URL ?? `http://localhost:${port}`,
+    slack: {
+      signingSecret: process.env.SLACK_SIGNING_SECRET,
+      clientId: process.env.SLACK_CLIENT_ID,
+      clientSecret: process.env.SLACK_CLIENT_SECRET,
+      redirectUri: process.env.SLACK_OAUTH_REDIRECT_URI,
+      client: chatClients.slack,
+    },
+    discord: {
+      publicKeyHex: process.env.DISCORD_PUBLIC_KEY,
+      clientId: process.env.DISCORD_CLIENT_ID,
+      clientSecret: process.env.DISCORD_CLIENT_SECRET,
+      redirectUri: process.env.DISCORD_OAUTH_REDIRECT_URI,
+      client: chatClients.discord,
+    },
+  };
+  store.on(
+    "event",
+    createChatAlertListener({
+      store: chatStore,
+      clients: chatClients,
+      streamStore: store,
+      onError: (error) => console.error("[indexer] chat alert delivery failed:", sanitizeError(error)),
+    }),
+  );
+  // ── Public status and uptime API (#814) ───────────────────────────────────
+  // Snapshots are cached inside the service; the notifier drains the incident
+  // subscription queue on a timer so updates queued during a mail/webhook
+  // outage are delivered in order once the path recovers.
+  const publicBaseUrl = (process.env.PUBLIC_BASE_URL ?? `http://localhost:${port}`).replace(/\/$/, "");
+  const statusAdminToken = process.env.STATUS_ADMIN_TOKEN?.trim() || undefined;
+  const statusService = new StatusService(store.db, {
+    collector: new StoreStatusCollector({
+      db: store.db,
+      outboxStats: () => store.outbox.stats(),
+      listWebhookDeliveries: (limit) => store.webhooks.listDeliveries(limit),
+      rpcHealth: () => manager.getHealth(),
+      rpcLatencyMs: () => manager.getRateBudget().observedLatencyMs,
+      ...(process.env.STATUS_FRONTEND_URL?.trim() ? { frontendUrl: process.env.STATUS_FRONTEND_URL.trim() } : {}),
+    }),
+    notifier: productionStatusNotifierFromEnv(process.env),
+    adminToken: statusAdminToken,
+    publicBaseUrl,
+  });
+  const statusRateLimiter = new RateLimiter(Math.max(1, envInt("STATUS_RATE_LIMIT_PER_MINUTE", 120)), 60_000);
+  const statusNotifyTimer = setInterval(() => {
+    void statusService
+      .flushNotifications()
+      .then((result) => {
+        if (result.delivered > 0) {
+          console.log(`[indexer] status notifications delivered=${result.delivered} pending=${result.pending}`);
+        }
+      })
+      .catch((error: unknown) =>
+        console.error(
+          "[indexer] status notification flush failed:",
+          error instanceof Error ? error.message : String(error),
+        ),
+      );
+  }, envInt("STATUS_NOTIFY_INTERVAL_MS", 30_000));
+  statusNotifyTimer.unref();
+  if (!statusAdminToken) {
+    console.warn("[indexer] STATUS_ADMIN_TOKEN is unset: status admin routes reject all requests");
+  }
 
   const app = createApp(
     store,
@@ -2433,7 +2701,15 @@ export async function run(): Promise<void> {
       : undefined,
     auditExport,
     { networkPassphrase },
-    backfillManager
+    backfillManager,
+    {
+      vault: offrampVault,
+      lifetimeMs: envInt("OFFRAMP_LIFETIME_DAYS", 30) * 24 * 60 * 60_000,
+      allowHttpTransferServer: process.env.OFFRAMP_ALLOW_HTTP_TRANSFER_SERVER === "1",
+    },
+    reportsApi,
+    chatApi,
+    { service: statusService, rateLimiter: statusRateLimiter }
   );
   if (process.env.INDEXER_API_KEYS_ENABLED === "1" && !process.env.INDEXER_API_ADMIN_TOKEN?.trim()) {
     console.warn(
@@ -2496,11 +2772,16 @@ export async function run(): Promise<void> {
     stopAccepting: () => {
       shuttingDown = true;
       clearInterval(pollTimer);
+      clearInterval(statusNotifyTimer);
       retentionScheduler.stop();
       warehouseScheduler?.stop();
       void backfillManager.stop();
+      offrampPoller.stop();
       analyticsRefresher.stop();
+      reportScheduler?.stop();
       server.close();
+      // GraphQL subscribers get a `close` frame (reason server_shutdown) and a clean end (#894).
+      (app.locals.graphqlSubscriptionHub as { close(): void } | undefined)?.close();
       // SSE streams never end on their own; without this `close()` would wait forever.
       server.closeAllConnections();
       void grpcServer?.close();

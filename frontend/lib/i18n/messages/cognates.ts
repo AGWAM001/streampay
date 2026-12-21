@@ -102,6 +102,8 @@ export const COGNATE_KEYS = [
   "listings.hmac",
   "templateJson.fieldToken",
   "templateJson.fieldCancelable",
+  "publicShare.streamTitle",
+  "publicShare.token",
 ] as const satisfies readonly MessageKey[];
 
 export const COGNATE_SET: ReadonlySet<string> = new Set(COGNATE_KEYS);

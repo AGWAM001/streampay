@@ -1,0 +1,42 @@
+{
+    "lockfileVersion": 3,
+    "name": "fixture",
+    "packages": {
+        "": {
+            "dependencies": {
+                "left-pad": "^1.3.0",
+                "widget": "^2.0.0"
+            },
+            "name": "fixture",
+            "version": "1.0.0"
+        },
+        "node_modules/gadget": {
+            "integrity": "sha512-ccc",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/gadget/-/gadget-1.0.0.tgz",
+            "version": "1.0.0"
+        },
+        "node_modules/left-pad": {
+            "integrity": "sha512-aaa",
+            "license": "WTFPL",
+            "resolved": "https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz",
+            "version": "1.3.0"
+        },
+        "node_modules/old-name": {
+            "integrity": "sha512-same-bytes",
+            "license": "Apache-2.0",
+            "resolved": "https://registry.npmjs.org/old-name/-/old-name-3.1.0.tgz",
+            "version": "3.1.0"
+        },
+        "node_modules/widget": {
+            "dependencies": {
+                "gadget": "^1.0.0"
+            },
+            "integrity": "sha512-bbb",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/widget/-/widget-2.0.1.tgz",
+            "version": "2.0.1"
+        }
+    },
+    "version": "1.0.0"
+}

@@ -12,6 +12,8 @@ import {
   readMultisigConfigAction,
   readStreamPolicyAction,
   readTemplatePolicyAction,
+  readApprovedTemplateAction,
+  readLatestTemplateVersionAction,
 } from "../app/actions";
 import { LocaleProvider } from "../lib/i18n/provider";
 import { SUPPORTED_LOCALES, localeDir, type Locale } from "../lib/i18n/locales";
@@ -22,7 +24,7 @@ import {
   systemPrefersDark,
   type ThemePreference,
 } from "../lib/theme";
-import { useWallet, type WalletState } from "../lib/wallet-context";
+import { useOptionalWallet, useWallet, type WalletState } from "../lib/wallet-context";
 import { availableAmountAt } from "../lib/accrual";
 import { FIXED_NOW_MS, installFakeClock } from "./fake-clock";
 import {
@@ -165,13 +167,15 @@ const preview: Preview = {
 
     // Wallet: a plain value, so a story's wallet state is visible in its
     // parameters (and in the docs page) instead of hidden in a mock body.
-    mocked(useWallet).mockReturnValue({
+    const mockedWallet = {
       ...DISCONNECTED,
       ...params.wallet,
       connect: fn().mockName("wallet.connect"),
       disconnect: fn().mockName("wallet.disconnect"),
       signTransaction: fn().mockName("wallet.signTransaction"),
-    });
+    };
+    mocked(useWallet).mockReturnValue(mockedWallet);
+    mocked(useOptionalWallet).mockReturnValue(mockedWallet);
 
     // Reads: answer from the fixtures, immediately.
     mocked(readStreamAction).mockImplementation(async (id) => {
@@ -211,6 +215,8 @@ const preview: Preview = {
       fetchedAt: "2026-01-01T00:00:00Z",
     });
     mocked(readMultisigConfigAction).mockResolvedValue(null);
+    mocked(readApprovedTemplateAction).mockResolvedValue(null);
+    mocked(readLatestTemplateVersionAction).mockResolvedValue(null);
     // Token metadata: `fetchAssetMeta` answers from this session cache before
     // it would simulate `symbol()` / `decimals()` against the RPC.
     sessionStorage.setItem(

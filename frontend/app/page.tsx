@@ -11,16 +11,27 @@ import {
   withdrawFromStream,
   withdrawMaxFromStream,
   claimStreamsWithReceipt,
-  withdrawAllFromStreams,
   topUpStream,
   cancelStream,
   readStream,
   fetchStreamsFor,
   fetchAssetMeta,
   describeError,
+  NETWORK_LABEL,
   type StreamView,
 } from "@/lib/stellar";
 import { BATCH_CLAIM_ENABLED } from "@/lib/withdrawal";
+import {
+  clearClaimAllRun,
+  claimFailureKindParam,
+  computeClaimAllProgress,
+  estimatedClaimTotal,
+  executeClaimAllRun,
+  loadClaimAllRun,
+  saveClaimAllRun,
+  type ClaimAllRun,
+} from "@/lib/claim-all";
+import { buildClaimAllRun, settleClaimAllChunk } from "@/lib/claim-all-runner";
 import { formatAmount } from "@/lib/format";
 import {
   loadEmployerOnboardingState,
@@ -56,8 +67,10 @@ import PayrollPlanningPanel from "@/components/PayrollPlanningPanel";
 import RecipientOnboardingChecklist from "@/components/RecipientOnboardingChecklist";
 import StreamList from "@/components/StreamList";
 import BulkStatusActionPanel from "@/components/BulkStatusActionPanel";
+import ClaimAllProgressPanel from "@/components/ClaimAllProgressPanel";
 import TaxLotExport from "@/components/TaxLotExport";
 import PayslipPanel from "@/components/PayslipPanel";
+import OfframpStatusPanel from "@/components/OfframpStatusPanel";
 import WalletButton from "@/components/WalletButton";
 import LandingPage from "@/components/landing/LandingPage";
 import { useToast } from "@/components/toast";
@@ -85,12 +98,22 @@ function Home() {
     templateHandoff === null &&
     hasInstantiateHandoffParams(new URLSearchParams(searchParams.toString()));
   const { address, signTransaction } = useWallet();
-  const { t, formatToken } = useLocale();
+  const { t, formatToken, locale } = useLocale();
   const [streams, setStreams] = useState<StreamView[]>([]);
   const [lookupId, setLookupId] = useState("");
   const [templateHistoryId, setTemplateHistoryId] = useState("");
   const [lookupLoading, setLookupLoading] = useState(false);
-  const [claimAllLoading, setClaimAllLoading] = useState(false);
+  const [claimRun, setClaimRun] = useState<ClaimAllRun | null>(null);
+  const [claimPreparing, setClaimPreparing] = useState(false);
+  const addressRef = useRef<string | null>(address);
+  const claimRunningRef = useRef(false);
+  const claimAllLoading = claimPreparing || claimRun?.status === "running";
+
+  useEffect(() => {
+    addressRef.current = address;
+  }, [address]);
+
+  const [bulkSelection, setBulkSelection] = useState<string[]>([]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [streamsLoading, setStreamsLoading] = useState(false);
@@ -174,6 +197,25 @@ function Home() {
     void onConnected(address);
   }
 
+  // Restore an unfinished claim-all run after reload or reconnect. The run is
+  // keyed by network + address, so another account never sees it. Same
+  // render-time derivation pattern as `lastAddress` above.
+  const [claimRestoredFor, setClaimRestoredFor] = useState<string | null>(null);
+  if (address !== claimRestoredFor) {
+    setClaimRestoredFor(address);
+    if (!address) {
+      setClaimRun(null);
+    } else {
+      const stored = loadClaimAllRun(NETWORK_LABEL, address);
+      if (stored && stored.chunks.length <= 1 && stored.status === "completed") {
+        clearClaimAllRun(NETWORK_LABEL, address);
+        setClaimRun(null);
+      } else {
+        setClaimRun(stored);
+      }
+    }
+  }
+
 
   async function refresh(id: string) {
     try {
@@ -215,50 +257,135 @@ function Home() {
     }
   }
 
-  async function handleClaimAll() {
-    if (!address) return;
-    setClaimAllLoading(true);
+  async function refreshClaimedStreams(run: ClaimAllRun) {
+    if (addressRef.current !== run.address) return;
+    const progress = computeClaimAllProgress(run);
+    await Promise.all(
+      progress.settledStreamIds.map((id) => refresh(id).catch(() => null))
+    );
+  }
+
+  function formatClaimTotals(run: ClaimAllRun): string {
+    const progress = computeClaimAllProgress(run);
+    return progress.totals
+      .map((total) => {
+        const asset = run.assets.find((candidate) => candidate.token === total.token);
+        const decimals = asset?.decimals ?? 7;
+        const code =
+          asset?.code ??
+          (total.token.length > 8
+            ? `${total.token.slice(0, 4)}…${total.token.slice(-4)}`
+            : total.token || t("home.unitsWord"));
+        return `${formatToken(total.amount, decimals)} ${code}`;
+      })
+      .join(", ");
+  }
+
+  async function runClaimAllFlow(initial: ClaimAllRun) {
+    if (claimRunningRef.current) return;
+    claimRunningRef.current = true;
+    const multi = initial.chunks.length > 1;
+    let finalRun = initial;
     try {
-      const res = await withdrawAllFromStreams(address, signTransaction);
-      if (res.successfulStreamIds.length === 0) {
-        if (res.failedStreams.length > 0) {
-          toast.info(t("home.noFundsClaimAll", { count: res.failedStreams.length }));
-        } else {
-          toast.info(t("home.noClaimableStreams"));
-        }
-      } else {
-        const transferSummaries = await Promise.all(
-          res.transfers.map(async (transfer) => {
-            try {
-              const meta = await fetchAssetMeta(transfer.token);
-              return `${formatAmount(transfer.amount, meta.decimals)} ${meta.code}`;
-            } catch {
-              return `${transfer.amount} units`;
-            }
+      finalRun = await executeClaimAllRun(initial, {
+        signer: signTransaction,
+        settleChunk: settleClaimAllChunk,
+        getConnectedAddress: () => addressRef.current,
+        onUpdate: (updated) => {
+          finalRun = updated;
+          saveClaimAllRun(updated);
+          if (addressRef.current === updated.address) setClaimRun(updated);
+        },
+      });
+    } catch (e) {
+      toast.error(describeError(e));
+      return;
+    } finally {
+      claimRunningRef.current = false;
+    }
+    if (addressRef.current !== initial.address) return;
+    const progress = computeClaimAllProgress(finalRun);
+    if (finalRun.status === "completed") {
+      const totals = formatClaimTotals(finalRun);
+      const messages = [
+        t("home.claimAllSuccess", {
+          amounts: totals || t("home.unitsWord"),
+          count: progress.settledCount,
+        }),
+      ];
+      if (progress.skippedCount > 0) {
+        messages.push(t("home.claimAllSkipped", { count: progress.skippedCount }));
+      }
+      if (finalRun.nextOffset !== null) {
+        messages.push(t("home.claimAllMore", { offset: finalRun.nextOffset }));
+      }
+      toast.success(messages.join(" "));
+      await refreshClaimedStreams(finalRun);
+      if (!multi) {
+        clearClaimAllRun(NETWORK_LABEL, finalRun.address);
+        setClaimRun(null);
+      }
+    } else if (finalRun.status === "paused") {
+      await refreshClaimedStreams(finalRun);
+      if (multi) {
+        toast.error(
+          t("claimAll.toast.paused", {
+            next: Math.min(progress.confirmedChunks + 1, progress.totalChunks),
+            total: progress.totalChunks,
           })
         );
-        const messages = [
-          t("home.claimAllSuccess", {
-            amounts: transferSummaries.join(", "),
-            count: res.successfulStreamIds.length,
-          }),
-        ];
-        if (res.failedStreams.length > 0) {
-          messages.push(t("home.claimAllSkipped", { count: res.failedStreams.length }));
-        }
-        if (res.nextOffset !== null) {
-          messages.push(t("home.claimAllMore", { offset: res.nextOffset }));
-        }
-        toast.success(messages.join(" "));
-        await Promise.all(
-          res.successfulStreamIds.map((id) => refresh(id).catch(() => null))
-        );
+      } else {
+        const failed = finalRun.chunks.find((chunk) => chunk.status === "failed");
+        const reason = t("claimAll.chunk.failure", {
+          kind: claimFailureKindParam(failed?.failureKind),
+        });
+        toast.error(t("claimAll.toast.singleFailed", { reason }));
+        clearClaimAllRun(NETWORK_LABEL, finalRun.address);
+        setClaimRun(null);
       }
+    }
+  }
+
+  async function prepareClaimAll(addr: string) {
+    setClaimPreparing(true);
+    try {
+      const run = await buildClaimAllRun(addr, NETWORK_LABEL);
+      if (addressRef.current !== addr) return;
+      if (run.streamIds.length === 0) {
+        toast.info(t("home.noClaimableStreams"));
+        return;
+      }
+      if (!run.incompleteEstimate && estimatedClaimTotal(run) === 0n) {
+        toast.info(t("home.noFundsClaimAll", { count: run.streamIds.length }));
+        return;
+      }
+      if (run.chunks.length <= 1) {
+        await runClaimAllFlow(run);
+        return;
+      }
+      saveClaimAllRun(run);
+      setClaimRun(run);
     } catch (e) {
       toast.error(describeError(e));
     } finally {
-      setClaimAllLoading(false);
+      setClaimPreparing(false);
     }
+  }
+
+  async function handleClaimAll() {
+    if (!address || claimPreparing || claimRunningRef.current) return;
+    if (claimRun && claimRun.address === address && claimRun.status === "paused") {
+      await runClaimAllFlow(claimRun);
+      return;
+    }
+    if (claimRun && claimRun.address === address && claimRun.status === "ready") {
+      return;
+    }
+    if (claimRun?.status === "completed") {
+      clearClaimAllRun(NETWORK_LABEL, claimRun.address);
+      setClaimRun(null);
+    }
+    await prepareClaimAll(address);
   }
 
   // Live real-time stream event push from indexer via SSE
@@ -510,6 +637,23 @@ function Home() {
     setOnboardingState(next);
   }
 
+  const claimProgress = claimRun ? computeClaimAllProgress(claimRun) : null;
+  const claimButtonLabel = claimPreparing
+    ? t("claimAll.preparing")
+    : claimRun?.status === "running"
+      ? t("claimAll.buttonRunning", {
+          current: Math.min(
+            (claimProgress?.confirmedChunks ?? 0) + 1,
+            claimProgress?.totalChunks ?? 1
+          ),
+          total: claimProgress?.totalChunks ?? 1,
+        })
+      : claimRun?.status === "ready"
+        ? t("claimAll.buttonAwaitingConfirm")
+        : claimRun?.status === "paused"
+          ? t("claimAll.resumeButton")
+          : t("claimAll.button");
+
   if (!address) {
     return <LandingPage />;
   }
@@ -587,6 +731,7 @@ function Home() {
           templateHandoff ? `template-${searchParams.toString()}` : "manual"
         }
         sender={address}
+        showTemplateLibrary
         presetRequest={presetRequest}
         templateHandoff={templateHandoff}
         onCreateFromTemplate={async (args) => {
@@ -648,7 +793,7 @@ function Home() {
         }}
       />
 
-      <PayrollPlanningPanel address={address} streams={streams} />
+      <PayrollPlanningPanel address={address} streams={streams} locale={locale} />
 
       <section className="card">
         <h2>{t("templateHistory.title")}</h2>
@@ -813,16 +958,20 @@ function Home() {
           <button
             ref={claimAllButtonRef}
             type="button"
-            onClick={handleClaimAll}
-            disabled={claimAllLoading}
-            title={t("home.claimAllTitle")}
+            onClick={() => void handleClaimAll()}
+            disabled={
+              claimPreparing ||
+              claimRun?.status === "running" ||
+              claimRun?.status === "ready"
+            }
+            title={t("claimAll.buttonTitle")}
             style={{
               background: "var(--accent-strong)",
               color: "var(--foreground-on-accent)",
               fontWeight: 600,
             }}
           >
-            {claimAllLoading ? t("home.claimingAll") : t("home.claimAll")}
+            {claimButtonLabel}
           </button>
           {lastEventAt && (
             <span className="muted" style={{ fontSize: "12px" }}>
@@ -830,6 +979,24 @@ function Home() {
             </span>
           )}
         </div>
+
+        {claimRun ? (
+          <ClaimAllProgressPanel
+            run={claimRun}
+            busy={claimPreparing || claimRun.status === "running"}
+            walletMatches={address === claimRun.address}
+            onConfirm={() => void runClaimAllFlow(claimRun)}
+            onResume={() => void runClaimAllFlow(claimRun)}
+            onCancel={() => {
+              clearClaimAllRun(NETWORK_LABEL, claimRun.address);
+              setClaimRun(null);
+            }}
+            onDismiss={() => {
+              clearClaimAllRun(NETWORK_LABEL, claimRun.address);
+              setClaimRun(null);
+            }}
+          />
+        ) : null}
 
         {streamsLoading && streams.length === 0 && (
           <p className="muted" role="status">
@@ -959,6 +1126,7 @@ function Home() {
         isMac={isMac}
         onClose={() => setHelpOpen(false)}
       />
+      <OfframpStatusPanel address={address} />
     </main>
   );
 }

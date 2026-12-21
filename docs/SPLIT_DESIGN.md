@@ -12,8 +12,9 @@ contracts plus a shared types crate:
 | `contracts/stream-types` (`streampay-types`) | — (library) | Shared types, errors, and the `AdminAction` dispatch enum |
 
 Measured optimized Wasm (stellar-cli 28.1.0, PR #767 with review fixes):
-core **126,843 B**, admin **98,564 B**; budget 130,048 B each, protocol
-limit 131,072 B. See `docs/WASM_SIZE.md`.
+core **126,843 B**, admin **98,564 B**; budgets 130,048 B core (127 KB) and
+106,496 B admin (104 KB, issue #833), protocol limit 131,072 B. See
+`docs/WASM_SIZE.md`.
 
 ## Wiring and trust
 

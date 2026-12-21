@@ -108,3 +108,25 @@ means the UI changed. How to write a story, update baselines and read a failure:
   Freighter is on a different network it raises a dismissible warning with the
   fix, instead of the mismatch surfacing later as a signing error
   (`lib/network.ts`, `components/NetworkBadge.tsx`).
+- **Personal template library** — per-wallet, per-network `localStorage` shortlist of pinned favourite and recent stream templates (`lib/templates/personal-library.ts`, `components/PersonalTemplateLibrary.tsx`), reachable from both the stream creation form and `/settings`. Only template identity (`templateId`, `version`, `token`, timestamp, favourite flag) is stored locally, and entries flag when a newer approved version exists on-chain.
+
+
+## Transaction history CSV export
+
+The stream detail timeline filters the currently loaded stream history by event type, UTC date range, stream ID, counterparty, token contract, and connected-wallet direction. Filters are stored in the page query string. CSV export includes the complete filtered result, not only the visible pagination page.
+
+The CSV columns are stable and ordered as follows:
+
+| Column | Meaning |
+|---|---|
+| `timestamp_utc` | Indexer ledger close timestamp in UTC (ISO 8601). |
+| `ledger` | Ledger sequence, blank when unavailable. |
+| `transaction_hash` | Transaction hash, blank when unavailable. |
+| `stream_id` | Stream identifier. |
+| `type` | Raw indexer event type. |
+| `counterparty` | Other stream party relative to the connected wallet; event actor is used when the wallet is neither party. |
+| `token_contract` | Token contract/address; unknown assets are never assigned a guessed symbol. |
+| `amount_token_units` | Exact decimal token amount when asset decimals are known; blank when unknown. |
+| `amount_smallest_units` | Exact integer amount from the event payload; never converted through JavaScript floating point. |
+
+Date boundaries are UTC: the start date is inclusive from 00:00:00.000 UTC and the end date is inclusive through 23:59:59.999 UTC. CSV cells are quoted, embedded quotes are doubled, and text beginning with spreadsheet formula characters is prefixed to prevent formula injection. If the indexer cannot verify the end of pagination or only a contract snapshot is available, the export starts with a warning row indicating that the history may be incomplete. A zero-row export still contains the column header.

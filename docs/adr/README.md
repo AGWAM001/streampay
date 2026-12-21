@@ -40,6 +40,7 @@ Allowed statuses:
 | [0010](./0010-payment-link-reference-format.md) | Shareable Payment Link Reference Format and Privacy Blinding | Accepted | 2026-10-17 | Adopt base64url payload with recipient blinding hash and CRC32 checksum for shareable payment links. |
 | [0011](./0011-attestation-signing-scheme.md) | Signing Scheme for Release Build Attestations | Accepted | 2026-10-17 | Independent verifier Ed25519 signatures with in-repo trust anchor and POSIX verification script. |
 | [0012](./0012-piecewise-rate-schedule-storage.md) | Piecewise Rate Schedules — Representation, Rounding, and Storage | Accepted | 2026-10-21 | Price renegotiated streams as `(allocation, basis_seconds)` windows under their own storage key, so the past is never re-priced and the new window accrues with no division. |
+| [0013](./0013-yield-bearing-streams.md) | Yield-Bearing Streams | Proposed | 2026-10-16 | Blend v2 candidate adapter with deferred claims and proportional loss allocation; yield stays disabled until deployment, accounting, and disclosure gates are met. |
 
 ## How to Propose a New ADR
 

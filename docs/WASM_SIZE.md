@@ -56,6 +56,98 @@ cd contracts/streaming-payments && stellar contract build
 node scripts/wasm-report.mjs ../../target/wasm32v1-none/release/streampay_contract.wasm
 ```
 
+## Admin size gate — issue #833
+
+`stream-admin` is deployed alongside core, so an ungated admin could grow
+silently toward Soroban's 131,072 B (128 KiB) protocol limit until the release
+could not install. Issue #833 adds a second budget and a script-level gate that
+measures both artifacts in one table.
+
+| Contract | Wasm | Measured (current pinned toolchain) | Split-era (28.1.0) | Budget | Headroom | Protocol headroom (131,072 B) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| core | `streampay_contract.wasm` | **124,705 B** | 126,843 B | **127 KB (130,048 B)** | 5,343 B | 6,367 B |
+| stream-admin | `stream_admin.wasm` | **97,485 B** | 98,564 B | **104 KB (106,496 B)** | 9,011 B | 33,587 B |
+
+Measured with `stellar-cli 30.0.1` and `rustc 1.99.1` (`stellar contract build`
+in each contract directory), matching `.github/workflows/ci.yml`. The split's
+original measurement used `stellar-cli 28.1.0`; the admin budget is chosen from
+the larger 98,564 B figure so both builds pass with the same headroom.
+
+### Why 104 KB for stream-admin
+
+- **Headroom over the measured size.** 104 KB (106,496 B) leaves 7,932 B over
+the 98,564 B split measurement and 9,011 B over the 97,485 B current-toolchain
+build — about 8-9 %, or roughly ten entrypoints at the ~680 B/entrypoint
+measured at #426. Review fixes and small interface additions fit without a
+budget edit, but real bloat still trips the gate.
+- **Not a copy of the core number.** 127 KB is the last whole KB below the
+  131,072 B wall and was deliberately squeezed there because core is the hot
+  lifecycle contract. stream-admin is the movable surface the split created to
+  keep growing (governance, policy, sponsor, schedule, dispute, lineage, rate),
+  so copying 127 KB would leave only 1,024 B of protocol margin and no useful
+  ratchet. 104 KB keeps 24,576 B (24 KiB) under the protocol limit.
+- **Why not the smallest whole KB (97 KB)?** 97 KB (99,328 B) leaves 764 B over
+  the split measurement, less than one renamed parameter or one error code —
+  the same reason #407 took 105 KB instead of 101 KB. 104 KB is the deliberate
+  grace band; it is still far below the wall.
+
+### Gate semantics and commands
+
+```bash
+# Measure both built artifacts (fails if either is missing, with a build instruction)
+node scripts/wasm-size-gate.mjs          # or: npm run wasm:size
+
+# Build both contracts first, then measure
+node scripts/wasm-size-gate.mjs --build
+
+# Self-test the boundary and seeded-failure cases (no artifacts needed)
+node --test scripts/wasm-size-gate.test.mjs   # or: npm run wasm:size:test
+```
+
+- **Missing artifact:** fails non-zero with `Build it first: (cd
+  contracts/<crate> && stellar contract build) — or rerun this gate with
+  --build.` It never silently passes.
+- **Boundary:** exactly at budget passes (`size > budget` fails), matching the
+  core CI gate; one byte over fails with the measured bytes, budget and
+  headroom in the table. The protocol limit (131,072 B) is checked separately
+  and independently of the budgets, so raising a budget cannot hide an
+  undeployable build. This is tested for both contracts.
+- **Seeded failure:** temporarily lowering the admin budget below the artifact
+  fails, e.g. on the 97,485 B build
+  `STREAM_ADMIN_WASM_SIZE_BUDGET_KB=95 node scripts/wasm-size-gate.mjs` exits 1
+  with `97485 bytes, over the 95 KB budget (97280 bytes)`; the unit tests also
+  cover 96 KB against the 98,564 B fixture.
+- **CI wiring:** `.github/workflows/ci.yml` keeps the existing core
+  `Wasm size budget check` step unchanged and adds
+  `Stream-admin Wasm build (stellar contract build)` plus
+  `Stream-admin Wasm size budget check` (`node scripts/wasm-size-gate.mjs`),
+  with `STREAM_ADMIN_WASM_SIZE_BUDGET_KB: 104` in the contract job env. The
+  script is the single implementation behind the CI step, so a local pass is
+  the same check.
+
+### How to re-baseline deliberately
+
+1. Build both contracts on a clean tree with the pinned toolchain
+   (`stellar-cli` version from `scripts/install_stellar_cli.sh`,
+   `rustc` from `rust-toolchain.toml`):
+   ```bash
+   (cd contracts/streaming-payments && stellar contract build)
+   (cd contracts/stream-admin && stellar contract build)
+   node scripts/wasm-size-gate.mjs
+   ```
+2. If a change belongs in stream-admin and needs a higher budget, add a
+   section here with the measured size, the delta attribution (entrypoints,
+   events, error codes, spec bytes — as the gate decisions above do), and why
+   the headroom must move. Never raise the core budget to cover admin or use a
+   budget bump to bypass the 131,072 B protocol limit.
+3. Update `STREAM_ADMIN_WASM_SIZE_BUDGET_KB` in `.github/workflows/ci.yml`
+   **and** the `defaultBudgetKb` for `admin` in
+   `scripts/wasm-size-gate.mjs` in the same PR, then rerun the gate and
+   `npm run wasm:size:test`. The two defaults are kept equal so local and CI
+   runs agree.
+4. Record the new numbers in this document and keep the core budget at 127 KB
+   unless a separate core decision justifies otherwise.
+
 ## Measured progression
 
 | Stage | Technique | Total (bytes) | Δ |

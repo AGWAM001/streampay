@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Generates Kotlin bindings from the checked-in UDL and compiles the smoke file.
-# Requires: cargo, uniffi-bindgen (built from this crate), kotlinc, curl.
+# Generates Kotlin bindings from the checked-in UDL and compiles + runs the smoke file.
+# Requires: cargo, uniffi-bindgen (built from this crate), kotlinc, kotlin, curl, java.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MOBILE="$(cd "$HERE/.." && pwd)"
@@ -22,4 +22,13 @@ find "$OUT" -name '*.kt' -print0 | xargs -0 kotlinc \
     -classpath "$JNA_JAR" \
     -d "$OUT/classes" \
     "$HERE/../smoke/kotlin/StreamPaySmoke.kt"
-echo "Kotlin bindings compile against the smoke file"
+
+# Run every smoke cell (construction / read-call encoding / error mapping /
+# vector conformance) against the canned transports above.
+LIB="$MOBILE/target/debug/libstreampay_mobile.so"
+LD_LIBRARY_PATH="$MOBILE/target/debug${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+  kotlin -classpath "$OUT/classes:$JNA_JAR" \
+    "-Duniffi.component.streampay_mobile.libraryOverride=$LIB" \
+    StreamPaySmokeKt
+
+echo "Kotlin bindings compile and run against the smoke file"

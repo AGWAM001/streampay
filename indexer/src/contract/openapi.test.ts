@@ -21,6 +21,7 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import * as http from "node:http";
 import { fileURLToPath } from "node:url";
@@ -35,6 +36,10 @@ import { decodeEvent } from "../decoder.js";
 import type { RpcEvent, Stream } from "../types.js";
 import { WasmPluginHost } from "../wasm/host.js";
 import { PluginDispatcher } from "../wasm/dispatcher.js";
+import { ReportLinkKeyring } from "../reports/links.js";
+import { ReportMetrics } from "../reports/metrics.js";
+import { ReportScheduler } from "../reports/scheduler.js";
+import { DEFAULT_REPORT_MAX_BUCKETS, DEFAULT_REPORT_MAX_BYTES, DEFAULT_REPORT_MAX_FILES } from "../reports/types.js";
 import { assertKnownKeywords, formatErrors, validateSchema, type JsonSchema } from "./validate.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -403,6 +408,8 @@ describe("indexer read-API routes conform to openapi.json", () => {
   let webhookEndpointId: string;
   let apiKeyPlaintext: string;
   let consumerId: string;
+  let reportStorageDir: string;
+  let reportDownloadPath: string;
 
   const proofConfig: ProofConfig = {
     networkPassphrase: Networks.TESTNET,
@@ -473,6 +480,13 @@ describe("indexer read-API routes conform to openapi.json", () => {
     stream = store.getStream("1")!;
     assert.ok(stream, "fixture did not project stream 1");
 
+    // Materialize analytics (including cohort views) from the ingested fixture.
+    const analyticsMetrics = new AnalyticsMetrics();
+    const analyticsRefresher = new AnalyticsRefresher(store.analytics, analyticsMetrics);
+    for (;;) {
+      if (store.analytics.refreshOnce() === null) break;
+    }
+
     // Webhook deliveries are written directly rather than through ingestion:
     // `WebhookStore.queueDeliveriesForEvent` JSON-stringifies the decoded payload
     // without a BigInt replacer, so the fixture's i128/u64 fields make it throw
@@ -521,6 +535,23 @@ describe("indexer read-API routes conform to openapi.json", () => {
         new Date().toISOString(),
       );
 
+    // Off-ramp tracker (#772) so the timeline read has history to return.
+    store.offramp.register({
+      anchorDomain: "anchor.example",
+      anchorTxId: "tx-contract",
+      account: "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7",
+      transferServer: "https://anchor.example/sep24",
+      assetCode: "USDC",
+      streamId: "1",
+      nowMs: Date.now(),
+      lifetimeMs: 86_400_000,
+    });
+    store.offramp.recordObservation(
+      { anchorDomain: "anchor.example", anchorTxId: "tx-contract", account: "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7" },
+      "pending_external",
+      { nowMs: Date.now(), nextPollAtMs: Date.now() + 60_000 },
+    );
+
     const wasmDispatcher = new PluginDispatcher(store.wasm, new WasmPluginHost({ timeoutMs: 200 }), {
       redactionEnabled: false,
       onFallback: () => {},
@@ -536,6 +567,48 @@ describe("indexer read-API routes conform to openapi.json", () => {
     );
     apiKeyPlaintext = seededKey.plaintext;
 
+    // Scheduled report download contract (#872): drain analytics and generate
+    // one report in a temp directory so Layer 3 validates both 200 and 403.
+    store.analytics.drain();
+    reportStorageDir = fs.mkdtempSync(path.join(os.tmpdir(), "streampay-openapi-reports-"));
+    const reportKeyring = new ReportLinkKeyring({
+      currentSecret: "placeholder-openapi-report-signing-secret-0123456789",
+    });
+    const reportMetrics = new ReportMetrics();
+    const reportScheduler = new ReportScheduler({
+      config: {
+        enabled: true,
+        scheduleId: "openapi-contract",
+        periodMs: 3_600_000,
+        tickMs: 60_000,
+        baseUrl: "http://127.0.0.1",
+        signingSecret: "placeholder-openapi-report-signing-secret-0123456789",
+        previousSigningSecret: null,
+        previousRetireAtMs: null,
+        rotationOverlapMs: 86_400_000,
+        linkTtlSeconds: 900,
+        linkSkewSeconds: 30,
+        storageDir: reportStorageDir,
+        maxFiles: DEFAULT_REPORT_MAX_FILES,
+        maxBytes: DEFAULT_REPORT_MAX_BYTES,
+        maxBuckets: DEFAULT_REPORT_MAX_BUCKETS,
+      },
+      analytics: store.analytics,
+      outbox: store.outbox,
+      reports: store.reports,
+      keyring: reportKeyring,
+      metrics: reportMetrics,
+    });
+    const generated = reportScheduler.runForPeriod(
+      Date.parse("2026-01-01T00:00:00Z"),
+      Date.parse("2026-01-01T01:00:00Z"),
+      Date.now(),
+    );
+    assert.equal(generated.outcome, "generated");
+    assert.ok(generated.downloadUrl);
+    const parsedReportUrl = new URL(generated.downloadUrl);
+    reportDownloadPath = parsedReportUrl.pathname + parsedReportUrl.search;
+
     const app = createApp(
       store,
       undefined,
@@ -549,9 +622,17 @@ describe("indexer read-API routes conform to openapi.json", () => {
       undefined,
       undefined,
       undefined,
-      undefined,
+      { refresher: analyticsRefresher, metrics: analyticsMetrics },
       { enabled: false, adminToken: "contract-admin-token" },
       { signer: Keypair.random(), networkPassphrase: Networks.TESTNET, contractIds: [contractId] },
+      undefined,
+      {
+        store: store.reports,
+        keyring: reportKeyring,
+        metrics: reportMetrics,
+        storageDir: reportStorageDir,
+        skewSeconds: 30,
+      },
     );
     server = http.createServer(app);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -565,6 +646,7 @@ describe("indexer read-API routes conform to openapi.json", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
     store?.close();
+    if (reportStorageDir) fs.rmSync(reportStorageDir, { recursive: true, force: true });
   });
 
   it("GET /health", async () => {
@@ -843,7 +925,7 @@ describe("indexer read-API routes conform to openapi.json", () => {
       operatorServer.closeAllConnections?.();
       await new Promise<void>((resolve) => operatorServer.close(() => resolve()));
     }
-});
+  });
 
   it("GET /api/analytics/assets/aggregates", async () => {
     // The analytics surface is not registered on the shared harness app, so
@@ -947,6 +1029,59 @@ describe("indexer read-API routes conform to openapi.json", () => {
     }
     assert.ok(seen.has("evt_poll_1004"), "polling never reached events past the oldest 1000");
     assert.ok(seen.size >= 1005);
+  });
+
+  it("GET /api/offramp/trackers and /api/offramp/trackers/:anchorDomain/:anchorTxId", async () => {
+    const list = await request(baseUrl, `/api/offramp/trackers?account=GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7`);
+    assert.equal(list.status, 200);
+    assertResponse("listOfframpTrackers", list.status, list.json);
+    assert.equal(list.json.trackers.length, 1);
+    assert.equal(list.json.trackers[0].status, "pending_external");
+
+    const timeline = await request(
+      baseUrl,
+      `/api/offramp/trackers/anchor.example/tx-contract?account=GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7`,
+    );
+    assert.equal(timeline.status, 200);
+    assertResponse("getOfframpTracker", timeline.status, timeline.json);
+    assert.equal(timeline.json.history.length, 1);
+    assert.equal(timeline.json.history[0].raw_status, "pending_external");
+
+    const missing = await request(
+      baseUrl,
+      `/api/offramp/trackers/anchor.example/nope?account=GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7`,
+    );
+    assert.equal(missing.status, 404);
+    assertResponse("getOfframpTracker", missing.status, missing.json);
+  });
+
+  it("GET /api/reports/:reportId/download", async () => {
+    const valid = await request(baseUrl, reportDownloadPath);
+    assert.equal(valid.status, 200);
+    assertResponse("downloadScheduledReport", valid.status, valid.json);
+    assert.equal(valid.json.schema, "streampay.operator-period-summary/v1");
+
+    const invalid = await request(baseUrl, "/api/reports/rpt_000000000000000000000000/download?exp=1&kid=0000000000000000&sig=" + "0".repeat(64));
+    assert.equal(invalid.status, 403);
+    assertResponse("downloadScheduledReport", invalid.status, invalid.json);
+    assert.equal(invalid.json.code, "invalid_or_expired_link");
+  });
+
+  it("GET /api/analytics/cohorts/retention", async () => {
+    const response = await request(baseUrl, "/api/analytics/cohorts/retention?granularity=week&periods=2");
+    assert.equal(response.status, 200);
+    assertResponse("getCohortRetention", response.status, response.json);
+    assert.equal(response.json.view, "cohort_retention");
+    const csv = await request(baseUrl, "/api/analytics/cohorts/retention?granularity=month&format=csv");
+    assert.equal(csv.status, 200);
+    assert.match(String(csv.headers["content-type"]), /text\/csv/);
+  });
+
+  it("GET /api/analytics/cohorts/funnel", async () => {
+    const response = await request(baseUrl, "/api/analytics/cohorts/funnel?granularity=week");
+    assert.equal(response.status, 200);
+    assertResponse("getCohortFunnel", response.status, response.json);
+    assert.equal(response.json.view, "cohort_funnel");
   });
 
   it("exercises every documented operation", () => {

@@ -1,0 +1,70 @@
+plugins {
+    id 'java'
+}
+
+// No checked-in Gradle wrapper binary: build with a system Gradle 8.10.2
+// (verify the distribution checksum; see README.md "Build and test").
+if (gradle.gradleVersion != '8.10.2') {
+    logger.warn("StreamPay Java SDK is verified with Gradle 8.10.2; " +
+            "you are running ${gradle.gradleVersion}.")
+}
+
+group = 'com.streampay'
+version = '0.3.0'
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+sourceSets {
+    examples {
+        java {
+            srcDirs = ['examples']
+        }
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+
+configurations {
+    examplesImplementation.extendsFrom implementation
+    examplesRuntimeOnly.extendsFrom runtimeOnly
+}
+
+dependencies {
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 17
+    options.compilerArgs += ['-Xlint:all', '-Werror']
+}
+
+test {
+    useJUnitPlatform()
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+        exceptionFormat = 'full'
+    }
+}
+
+tasks.register('runQuickstart', JavaExec) {
+    group = 'verification'
+    description = 'Compiles and runs the README quickstart against the checked-in fixture.'
+    dependsOn tasks.named('examplesClasses')
+    classpath = sourceSets.examples.output + sourceSets.main.runtimeClasspath
+    mainClass = 'com.streampay.sdk.examples.Quickstart'
+    args layout.projectDirectory.file('fixtures/get-stream-active.json').asFile.absolutePath
+}
+
+tasks.named('check') {
+    dependsOn 'runQuickstart'
+}

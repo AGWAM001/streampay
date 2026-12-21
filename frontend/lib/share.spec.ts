@@ -16,10 +16,16 @@ import { LocaleProvider } from "./i18n/provider";
 import { decodePaymentLinkRef, encodePaymentLinkRef } from "./payment-link.ts";
 import {
   canonicalPaymentUrl,
+  canonicalPublicStreamUrl,
   copyText,
   paymentRefFromUrl,
+  publicStreamRefFromUrl,
   shareQrSvg,
 } from "./share.ts";
+import {
+  decodePublicStreamRef,
+  encodePublicStreamRef,
+} from "./stream-share.ts";
 
 const RECIPIENT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
@@ -143,5 +149,29 @@ describe("share actions markup", () => {
     expect(html).toContain('aria-label="QR code for this payment link"');
     expect(html).toContain('data-live-region=""');
     expect(html).toContain('aria-atomic="true"');
+  });
+});
+
+describe("public read-only stream share URLs (#906)", () => {
+  it("builds and parses /share/<ref> URLs and round-trips through QR", () => {
+    const ref = encodePublicStreamRef({
+      network: "testnet",
+      streamId: "42",
+      contractId: "CAAP5FRQLPBOHD3CH7XMD4JY4WAX5PP3HNRWZP6Y3LZJZ4RQAB4D",
+    });
+    const url = canonicalPublicStreamUrl(ref, "https://app.streampay.example/");
+    expect(url).toBe("https://app.streampay.example/share/testnet-42-CAAP5F");
+
+    const scanned = publicStreamRefFromUrl(url);
+    expect(scanned).toBe(ref);
+    expect(decodePublicStreamRef(scanned ?? "")).toEqual({
+      network: "testnet",
+      streamId: "42",
+      contractHint: "CAAP5F",
+    });
+
+    expect(shareQrSvg(url)).toContain("<svg");
+    expect(publicStreamRefFromUrl("https://app.streampay.example/pay/abc")).toBeNull();
+    expect(publicStreamRefFromUrl("https://app.streampay.example/share/a/b")).toBeNull();
   });
 });

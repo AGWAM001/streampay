@@ -17,6 +17,110 @@ interface: they are only ever appended to, never renumbered or reused.
   never double-pays, conflict-safe claims, retry-failed-only, CSV/JSON run
   report export and a run detail component. Frontend-storage persistence with
   privacy/visibility trade-offs documented in `docs/PAYROLL_RUNS.md`.
+- Client-side idempotency keys for write paths (#821): Rust and Python SDK
+  writes and `streampay-cli` write commands accept optional idempotency keys
+  (auto-generated when absent), journal the signed envelope before sending so
+  timeout/crash retries resume it byte-for-byte instead of duplicating,
+  replay same key + same parameters, raise a typed conflict for same key +
+  different parameters, and retry only taxonomy-retryable failures with
+  bounded backoff/jitter. CLI gains `--idempotency-key`,
+  `--idempotency-journal`, `--idempotency-allow-expired` and reports
+  `idempotency: {key, outcome, journal}` in `--json` output (schema v1,
+  additive). No on-chain registry; see `docs/IDEMPOTENCY.md`.
+- Payroll calendar with cutoffs, holidays, and run scheduling (#781):
+  off-chain/frontend only, no contract change. Calendars carry frequency
+  (weekly/biweekly/monthly/custom), anchor date, an explicit IANA timezone
+  (cutoffs never follow the browser zone), a business-day submission cutoff,
+  an operator-maintained holiday list, and preceding/following adjustment.
+  The pure period engine (`frontend/lib/payroll-calendar.ts`) computes period
+  bounds, cutoff and pay instants deterministically across DST, month-end
+  clamp, and leap years; automation generates draft runs from the roster at
+  cutoff-minus-lead, reminds before the cutoff, and escalates a missed cutoff
+  without approval. Approved drafts map to one-shot scheduled-intent
+  parameters per period; scheduled-intent behaviour is unchanged. UI in the
+  payroll planning panel with period list and month view. See
+  `docs/PAYROLL_CALENDAR.md`.
+- Indexer cohort analytics (#826): week/month first-activity cohorts for
+  senders, recipients and streams, folded from the same journal as the
+  materialized cash-flow views. Adds cohort retention matrices, lifecycle
+  funnels, exact `BigInt` median time-to-first-claim and completion/cancellation
+  rates through `/api/analytics/cohorts/retention` and
+  `/api/analytics/cohorts/funnel`, with stable CSV/JSON export, partial-period
+  censoring, small-cohort suppression (`ANALYTICS_COHORT_MIN_SIZE`), and
+  rebuild/reorg parity. See `docs/ANALYTICS.md`.
+- Frontend: multi-transaction claim-all progress and resume UX (#839). The
+  dashboard plans the recipient index into `withdraw_many` chunks of at most 20
+  streams, shows a pre-flight summary (streams, transactions, estimated
+  claimable per asset) with explicit confirmation before the first signature,
+  tracks each chunk (pending, signing, submitted, confirmed, failed) with
+  settled/skipped counts, lists per-stream skipped reasons mapped from
+  `StreamError` codes and tags retryable ones. A rejected signature, RPC error,
+  reload or wallet disconnect/account switch pauses the run; resuming continues
+  from the failed chunk without resubmitting confirmed chunks. All new strings
+  are in the English, German and Spanish catalogs.
+- Indexer: GraphQL subscriptions for stream lifecycle events (#894).
+  `GET /graphql/subscribe` serves persisted `StreamLifecycle` /
+  `AddressLifecycle` subscriptions over SSE (created, withdrawn, topped up,
+  cancelled, completed), ordered and at-least-once with a dedupe/resume id,
+  heartbeat, bounded per-subscriber buffers with a slow-consumer disconnect,
+  per-tenant caps, and the setup cost charged once. Events come from the
+  existing outbox journal; no contract changes. See
+  `docs/GRAPHQL_SUBSCRIPTIONS.md`.
+- Slack and Discord payroll alert apps (#812): shared alert formatter
+  (truncated addresses, opt-in amounts, bounded batch summaries), per-channel
+  routing with event/sender/recipient filters, outbox-idempotency dedupe,
+  encrypted workspace credentials and uninstall revocation, signed Slack
+  (`v0` HMAC + timestamp window) and Discord (Ed25519) interaction handlers
+  with replay rejection, read-only scoped slash commands, sliding-window rate
+  limits, platform failure handling (429 backoff, deleted channel disable,
+  token revocation), manifests and docs in `docs/INTEGRATIONS_CHAT.md`. Wired
+  into the indexer: real Slack/Discord HTTP clients (`chat/clients.ts`), OAuth
+  install/callback, uninstall, signed interaction and channel-route management
+  routes (`chat/api.ts`), and live stream-event alert delivery from `run()`;
+  platform callbacks are allow-listed from API-key enforcement while workspace
+  tokens stay server-side.
+- Public status and uptime API (#814): per-component states, indexer lag /
+  last-processed metrics, aggregate webhook health, overall roll-up, ETag +
+  cache headers and rate limiting, 24h/7d/90d uptime from recorded probes with
+  documented methodology, incident and maintenance admin handlers with a
+  90-day public timeline, email/webhook subscriptions with confirm/unsubscribe,
+  ordered queued notifications deduped on incident-update id with signed
+  webhooks, configurable thresholds, last-known stale handling, no-JS status
+  page (`frontend/app/status/page.tsx`) and docs in `docs/STATUS.md`.
+- Status API wired into the running indexer: `registerStatusRoutes` is mounted
+  from `createApp`, `run()` builds the store collector and production notifier,
+  flushes the notification queue on a timer and stops it on shutdown.
+
+### Security
+- Status subscriptions no longer return the confirm/unsubscribe tokens to the
+  caller. The tokens go only to the target address (email or signed webhook),
+  so an unauthenticated caller cannot confirm or remove someone else's status
+  subscription. With no delivery channel the request returns 503 and no token.
+- CI: `stream-admin` Wasm size gate (#833). `scripts/wasm-size-gate.mjs`
+  measures both deployed Wasms in one size/budget/headroom table, fails when
+  either artifact is missing or over budget, and enforces the 104 KB
+  (106,496 B) admin budget alongside the unchanged 127 KB core gate;
+  `.github/workflows/ci.yml` wires the admin build and gate. Rationale and
+  re-baseline steps are in `docs/WASM_SIZE.md`.
+- Java SDK (`sdks/java/`, #817): Java 17 baseline (no preview features), built
+  with a system Gradle 8.10.2 (no checked-in wrapper binary) and zero
+  third-party runtime dependencies. `emit_java.py`
+  generates typed model records, enums, union cases, event records, spec
+  metadata, the shared error catalog and core/admin operation classes under
+  the existing freshness gate. `StreamPayClient` covers core and
+  `StreamAdminClient` covers admin; read paths have `CompletableFuture`
+  variants. `i128`/`u128`/`u64` amounts use `BigInteger`; configurable
+  timeouts and retry backoff with `Retry-After`; typed `StreamPayException`
+  matches `sdks/spec/error-taxonomy.json`; unknown codes, event topics and
+  enum tags are forward-compatible; header/secret values never appear in
+  strings or errors. Shared conformance vectors run in Java tests and the
+  cross-SDK orchestrator; the README quickstart compiles and runs against
+  fixtures in CI. No Maven Central publishing (documented maintainer path).
+- Go SDK (#815): generated `sdks/go` client from `sdks/spec/streampay.spec.json`
+  via `sdks/generator/emit_go.py`, covering core and admin contracts with
+  contract-id routing, typed request/response structs, `*big.Int` i128 amounts,
+  typed/forward-compatible contract errors, dependency-free XDR runtime, shared
+  vector conformance tests, generator tests, CI gate and README/parity docs.
 - Reference K-of-N multisig, `contracts/multisig` (`streampay-multisig`) (#50):
   an ed25519 custom account (`__check_auth`) plus an on-chain
   propose / approve / revoke / execute flow with per-function thresholds (e.g.
@@ -601,6 +705,20 @@ interface: they are only ever appended to, never renumbered or reused.
   commands (CONTRIBUTING and the PR template name them).
 
 ### Fixed
+- The `EventName` enum in `indexer/src/grpc/events.proto` listed 62 of the
+  registry's 77 event keys, so the proto/registry freshness gate failed. The 15
+  missing keys are appended as 63..77, so the original 1..62 keep their
+  numbers. The gate now checks set equality plus unique, dense numbering and
+  pins the appended numbers instead of demanding alphabetical order. The key
+  travels on the wire as a string, so no client sees a renumbered value.
+- Stale indexer test expectations that failed on `main`: the analytics HTTP
+  test now counts `VIEW_NAMES` instead of a hard-coded 4; the ingest sequencer
+  interior-backfill test states the real residual sizes (3 + 3); the
+  privacy-redaction matrix seeds `stream_refund_target_changed`, parses the
+  GraphQL `payload` string and pins `withdrawn = 500` after a cancel; the RPC
+  ejection test starts the manager and triggers the health check so the second
+  failure lands. A store test pins that a withdrawal plus a cancel totals 500,
+  never a double count.
 - Error-catalog pages linked their "Regression / Coverage Probe" to test function
   names that do not exist (`error_surface_test.rs::stream_not_found` and ~50
   others), so auditors followed dead links and the docs lint warned on every CI
@@ -627,6 +745,18 @@ interface: they are only ever appended to, never renumbered or reused.
   Both patches are in-range, so `cargo update -p` for each is a four-line lock
   re-resolve — no crate added, no other crate moved, and no `deny.toml` ignore
   entry needed.
+
+### Fixed
+- Integration merge repair (contracts/SDKs/docs): Java SDK emitter and runtime
+  now support contract tuple returns (`Tuple2`/`Tuple3`/`Tuple4`, e.g.
+  `settle_swap`, `resolve_template_mapping`) and all generated SDKs were
+  regenerated from the current spec; the conformance-vector builder's
+  lifecycle sequences compile again and the lifecycle vectors were rebuilt;
+  duplicated whitepaper claim rows (C31–C41, C69) collapsed to one verified
+  row each; the yield-bearing-streams ADR renumbered 0001 → 0013 with
+  Consequences/Alternatives sections. The checked-in
+  `gradle-wrapper.jar` binary was removed: the Java SDK builds with a system
+  Gradle 8.10.2 (checksum-verification note in `sdks/java/README.md`).
 
 ## [0.3.0] - 2026-10-04
 

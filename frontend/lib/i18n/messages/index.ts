@@ -53,6 +53,25 @@ export interface MessageParams {
   "home.claimAllMore": { offset: number };
   "home.lastLiveEvent": { time: string };
   "home.batchClaimSummary": { count: number; total: string; skipped: number };
+  "claimAll.buttonRunning": { current: number; total: number };
+  "claimAll.preflight.summary": { streams: number; transactions: number };
+  "claimAll.preflight.confirmLabel": { count: number };
+  "claimAll.progress.transactions": { confirmed: number; total: number };
+  "claimAll.progress.settled": { count: number };
+  "claimAll.progress.skipped": { count: number };
+  "claimAll.chunk.label": { index: number; total: number };
+  "claimAll.chunk.streams": { count: number };
+  "claimAll.chunk.status": { status: string };
+  "claimAll.chunk.outcome": { settled: number; skipped: number };
+  "claimAll.chunk.failure": { kind: string };
+  "claimAll.paused.body": { confirmed: number; total: number; next: number };
+  "claimAll.paused.noProgress": { next: number };
+  "claimAll.failures.line": { id: StreamId; reason: string };
+  "claimAll.failures.retryableSummary": { count: number };
+  "claimAll.reason.unknown": { code: number };
+  "claimAll.completed.summary": { settled: number; confirmed: number; total: number };
+  "claimAll.toast.paused": { next: number; total: number };
+  "claimAll.toast.singleFailed": { reason: string };
   "home.withdrew": { amount: string; id: StreamId };
   "home.claimed": { amount: string; id: StreamId };
   "home.toppedUp": { amount: string; id: StreamId };
@@ -133,6 +152,11 @@ export interface MessageParams {
   "governance.timelockExpiresIn": { time: string };
   "governance.remaining": { time: string };
   "payslip.done": { filename: string };
+  "invoice.amount": { asset: string };
+  "invoice.streamed": { amount: string; asset: string };
+  "invoice.variance": { amount: string; asset: string; percent: string };
+  "invoice.percent": { value: string };
+  "invoice.savedLine": { start: string; end: string; amount: string };
   "templateHistory.pageTitle": { id: number };
   "templateHistory.summary": { latest: string; count: number };
   "templateHistory.gaps": { versions: string };
@@ -140,6 +164,13 @@ export interface MessageParams {
   "templateHistory.createdAt": { time: string };
   "templateHistory.missingIntermediate": { version: number };
   "templateJson.metadataNote": { id: number; version: number };
+  "screening.intro": { address: string; network: string };
+  "screening.needingReview": { count: number };
+  "screening.pagination": { page: number; totalPages: number; count: number };
+  "screening.dispositionRecordedAt": { kind: string; time: string };
+  "screening.notePrefix": { note: string };
+  "screening.currentDispositionNote": { kind: string };
+  "screening.footerNote": { days: number };
   "trustline.wrongNetwork": { network: string };
   "trustline.failed": { message: string };
   "trustline.unauthorizedAfter": { code: string };
@@ -161,6 +192,38 @@ export interface MessageParams {
   "cashOut.feeShapeChanged": { from: string; to: string };
   "cashOut.toast": { asset: string; anchor: string; summary: string };
   "cashOut.formDelisted": { asset: string };
+  "dust.allowedRange": { min: string; max: string };
+  "dust.capped": { count: number; cap: number };
+  "dust.total": { amount: string };
+  "dust.totalBaseUnits": { amount: string };
+  "dust.unverifiedAmount": { amount: string };
+  "dust.streamId": { id: string };
+  "dust.estimatedFee": { fee: number };
+  "dust.claimAria": { label: string; id: string };
+  "dust.snoozeAria": { label: string };
+  "dust.pageOf": { page: number; total: number };
+  "evidenceChecklist.completionCount": { completed: number; total: number };
+  "evidenceChecklist.outstandingCount": { count: number };
+  "evidenceChecklist.noteFor": { label: string; length: number; max: number };
+  "networkRecovery.title": { wallet: string; appNetwork: string };
+  "networkRecovery.subtitle": { wallet: string; walletNetwork: string; appNetwork: string };
+  "networkRecovery.autoDetect": { appNetwork: string };
+  "networkRecovery.checkFailed": { reason: string };
+  "publicShare.streamTitle": { id: StreamId };
+  "publicShare.ratePerDay": { rate: string };
+  "publicShare.progress": { percent: string };
+  "publicShare.copyAddressAria": { label: string };
+  "publicShare.terminalNote": { status: string };
+  "publicShare.malformedBody": { ref: string };
+  "publicShare.notFoundTitle": { id: StreamId };
+  "publicShare.notFoundBody": { id: StreamId; network: string };
+  "publicShare.archivedTitle": { id: StreamId };
+  "publicShare.archivedBody": { id: StreamId; network: string };
+  "publicShare.wrongNetworkTitle": { id: StreamId };
+  "publicShare.wrongNetworkBody": { id: StreamId; linkNetwork: string; appNetwork: string };
+  "publicShare.contractMismatchBody": { linkNetwork: string };
+  "publicShare.unavailableTitle": { id: StreamId };
+  "publicShare.unavailableBody": { id: StreamId; network: string };
 }
 
 export type ParamsOf<K extends MessageKey> = K extends keyof MessageParams
@@ -201,6 +264,25 @@ export const MESSAGE_SAMPLES: { [K in keyof MessageParams]: MessageParams[K] } =
   "home.claimAllMore": { offset: 20 },
   "home.lastLiveEvent": { time: "12:00:00" },
   "home.batchClaimSummary": { count: 2, total: "1000", skipped: 1 },
+  "claimAll.buttonRunning": { current: 2, total: 3 },
+  "claimAll.preflight.summary": { streams: 25, transactions: 2 },
+  "claimAll.preflight.confirmLabel": { count: 2 },
+  "claimAll.progress.transactions": { confirmed: 1, total: 2 },
+  "claimAll.progress.settled": { count: 18 },
+  "claimAll.progress.skipped": { count: 2 },
+  "claimAll.chunk.label": { index: 1, total: 2 },
+  "claimAll.chunk.streams": { count: 20 },
+  "claimAll.chunk.status": { status: "confirmed" },
+  "claimAll.chunk.outcome": { settled: 18, skipped: 2 },
+  "claimAll.chunk.failure": { kind: "signatureRejected" },
+  "claimAll.paused.body": { confirmed: 1, total: 2, next: 2 },
+  "claimAll.paused.noProgress": { next: 1 },
+  "claimAll.failures.line": { id: 42, reason: "Nothing was claimable on this stream." },
+  "claimAll.failures.retryableSummary": { count: 1 },
+  "claimAll.reason.unknown": { code: 99 },
+  "claimAll.completed.summary": { settled: 18, confirmed: 2, total: 2 },
+  "claimAll.toast.paused": { next: 2, total: 3 },
+  "claimAll.toast.singleFailed": { reason: "Signature was rejected in the wallet." },
   "home.withdrew": { amount: "1,5", id: 42 },
   "home.claimed": { amount: "1,5", id: 42 },
   "home.toppedUp": { amount: "1,5", id: 42 },
@@ -281,6 +363,11 @@ export const MESSAGE_SAMPLES: { [K in keyof MessageParams]: MessageParams[K] } =
   "governance.timelockExpiresIn": { time: "1h 2m" },
   "governance.remaining": { time: "1h 2m" },
   "payslip.done": { filename: "payslip_emp-1_2026-11-01_2026-12-01_ab12cd34.html" },
+  "invoice.amount": { asset: "XLM" },
+  "invoice.streamed": { amount: "1,5", asset: "XLM" },
+  "invoice.variance": { amount: "0,1", asset: "XLM", percent: "5.00%" },
+  "invoice.percent": { value: "5.00" },
+  "invoice.savedLine": { start: "2026-01-01", end: "2026-01-31", amount: "100" },
   "templateHistory.pageTitle": { id: 7 },
   "templateHistory.summary": { latest: "3", count: 2 },
   "templateHistory.gaps": { versions: "2" },
@@ -288,6 +375,13 @@ export const MESSAGE_SAMPLES: { [K in keyof MessageParams]: MessageParams[K] } =
   "templateHistory.createdAt": { time: "2026-01-01T00:00:00Z" },
   "templateHistory.missingIntermediate": { version: 1 },
   "templateJson.metadataNote": { id: 7, version: 3 },
+  "screening.intro": { address: "GBBD…FLA5", network: "testnet" },
+  "screening.needingReview": { count: 3 },
+  "screening.pagination": { page: 1, totalPages: 2, count: 12 },
+  "screening.dispositionRecordedAt": { kind: "acknowledged", time: "2026-01-01 12:00" },
+  "screening.notePrefix": { note: "Reviewed" },
+  "screening.currentDispositionNote": { kind: "acknowledged" },
+  "screening.footerNote": { days: 30 },
   "trustline.wrongNetwork": { network: "Testnet" },
   "trustline.failed": { message: "Rejected." },
   "trustline.unauthorizedAfter": { code: "USDC" },
@@ -309,6 +403,38 @@ export const MESSAGE_SAMPLES: { [K in keyof MessageParams]: MessageParams[K] } =
   "cashOut.feeShapeChanged": { from: "fixed", to: "percent" },
   "cashOut.toast": { asset: "USDC", anchor: "Anchor A", summary: "Fee rose." },
   "cashOut.formDelisted": { asset: "USDC" },
+  "dust.allowedRange": { min: "1000000", max: "10000000" },
+  "dust.capped": { count: 20, cap: 20 },
+  "dust.total": { amount: "0.2000000 XLM" },
+  "dust.totalBaseUnits": { amount: "2000000" },
+  "dust.unverifiedAmount": { amount: "2000000" },
+  "dust.streamId": { id: "101" },
+  "dust.estimatedFee": { fee: 100 },
+  "dust.claimAria": { label: "0.2000000 XLM", id: "101" },
+  "dust.snoozeAria": { label: "0.2000000 XLM" },
+  "dust.pageOf": { page: 1, total: 2 },
+  "evidenceChecklist.completionCount": { completed: 3, total: 5 },
+  "evidenceChecklist.outstandingCount": { count: 2 },
+  "evidenceChecklist.noteFor": { label: "Exceptions noted", length: 12, max: 500 },
+  "networkRecovery.title": { wallet: "Freighter", appNetwork: "Testnet" },
+  "networkRecovery.subtitle": { wallet: "Freighter", walletNetwork: "Public Network (mainnet)", appNetwork: "Testnet" },
+  "networkRecovery.autoDetect": { appNetwork: "Testnet" },
+  "networkRecovery.checkFailed": { reason: "Extension not responding" },
+  "publicShare.streamTitle": { id: "42" },
+  "publicShare.ratePerDay": { rate: "10 XLM" },
+  "publicShare.progress": { percent: "50" },
+  "publicShare.copyAddressAria": { label: "Sender" },
+  "publicShare.terminalNote": { status: "Completed" },
+  "publicShare.malformedBody": { ref: "bad-ref" },
+  "publicShare.notFoundTitle": { id: "42" },
+  "publicShare.notFoundBody": { id: "42", network: "Testnet" },
+  "publicShare.archivedTitle": { id: "42" },
+  "publicShare.archivedBody": { id: "42", network: "Testnet" },
+  "publicShare.wrongNetworkTitle": { id: "42" },
+  "publicShare.wrongNetworkBody": { id: "42", linkNetwork: "Testnet", appNetwork: "Public Network (mainnet)" },
+  "publicShare.contractMismatchBody": { linkNetwork: "Testnet" },
+  "publicShare.unavailableTitle": { id: "42" },
+  "publicShare.unavailableBody": { id: "42", network: "Testnet" },
 };
 
 /** Every key, in catalog order. Used by the snapshot suite and the CI check. */

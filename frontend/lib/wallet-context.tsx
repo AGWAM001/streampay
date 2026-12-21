@@ -22,11 +22,23 @@ import React, {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useRef,
   useState,
 } from "react";
 import type { WalletAdapter, WalletId } from "./wallet-adapter";
 import { createAdapter } from "./adapters/index";
+import {
+  APP_NETWORK_LABEL,
+  APP_NETWORK_PASSPHRASE,
+  defaultNetworkRecoveryStore,
+  defaultNetworkWarningStore,
+  evaluatePreSignGuard,
+  StaleWalletAccountError,
+  WrongNetworkError,
+  type PreSignGuardResult,
+} from "./network";
+import NetworkRecoveryPrompt from "@/components/NetworkRecoveryPrompt";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -94,14 +106,16 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       const adapter = await createAdapter(id);
       const { address, network } = await adapter.connect();
       adapterRef.current = adapter;
-      setState({
+      const nextState: WalletState = {
         walletId: id,
         walletName: adapter.name,
         address,
         network,
         connectionState: "connected",
         lastError: null,
-      });
+      };
+      stateRef.current = nextState;
+      setState(nextState);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       adapterRef.current = null;
@@ -115,6 +129,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const disconnect = useCallback(() => {
+    defaultNetworkRecoveryStore.reset();
     adapterRef.current?.disconnect();
     adapterRef.current = null;
     setState({
@@ -127,16 +142,127 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
+  const probeActiveWallet = useCallback(async (): Promise<PreSignGuardResult> => {
+    const adapter = adapterRef.current;
+    const current = stateRef.current;
+    if (!adapter) {
+      return { outcome: "allow", check: { state: "unavailable" } };
+    }
+    // Albedo has no silent background network query; when the user clicks
+    // "Re-check & retry", clear the cached mismatch so the next popup signing
+    // attempt can verify the user's new network selection.
+    if (adapter.id === "albedo") {
+      adapter.clearNetworkMismatch?.();
+    }
+    return evaluatePreSignGuard({
+      fetchNetwork: () =>
+        adapter.getNetwork
+          ? adapter.getNetwork()
+          : Promise.resolve({ networkPassphrase: current.network ?? undefined }),
+      fetchAddress: adapter.getAddress ? () => adapter.getAddress!() : undefined,
+      expectedAddress: current.address,
+      appLabel: APP_NETWORK_LABEL,
+      warningStore: defaultNetworkWarningStore,
+    });
+  }, []);
+
   const signTransaction = useCallback(
     async (txXdr: string): Promise<string> => {
       const adapter = adapterRef.current;
-      const network = state.network;
-      if (!adapter || !network) {
+      const current = stateRef.current;
+      if (!adapter || !current.network) {
         throw new Error("No wallet connected. Please connect a wallet first.");
       }
-      return adapter.signTransaction(txXdr, network);
+
+      // 1. Pre-sign guard: evaluates live wallet network & address even if
+      //    the top NetworkBadge warning banner was dismissed.
+      const guard = await evaluatePreSignGuard({
+        fetchNetwork: () =>
+          adapter.getNetwork
+            ? adapter.getNetwork()
+            : Promise.resolve({ networkPassphrase: current.network ?? undefined }),
+        fetchAddress: adapter.getAddress ? () => adapter.getAddress!() : undefined,
+        expectedAddress: current.address,
+        appLabel: APP_NETWORK_LABEL,
+        warningStore: defaultNetworkWarningStore,
+      });
+
+      if (guard.outcome === "account-changed") {
+        setState((s) => ({
+          ...s,
+          address: guard.actualAddress,
+        }));
+        throw new StaleWalletAccountError(
+          guard.expectedAddress,
+          guard.actualAddress
+        );
+      }
+
+      let activeNetwork = APP_NETWORK_PASSPHRASE;
+
+      if (guard.outcome === "block") {
+        const resolution = await defaultNetworkRecoveryStore.beginRecovery({
+          mismatch: guard.mismatch,
+          walletId: adapter.id,
+          walletName: adapter.name,
+        });
+        if (resolution.outcome === "cancelled") {
+          throw new WrongNetworkError(resolution.mismatch, resolution.walletId);
+        }
+        if (resolution.outcome === "account-changed") {
+          setState((s) => ({
+            ...s,
+            address: resolution.actualAddress,
+          }));
+          throw new StaleWalletAccountError(
+            resolution.expectedAddress,
+            resolution.actualAddress
+          );
+        }
+        activeNetwork = resolution.networkPassphrase;
+        setState((s) => ({ ...s, network: activeNetwork }));
+      }
+
+      // 2. Sign with the active adapter; if an intent-based wallet (Albedo)
+      //    reports a wrong network in its response, enter the same recovery
+      //    flow so the user can switch and retry without losing form state.
+      for (;;) {
+        try {
+          return await adapter.signTransaction(txXdr, activeNetwork);
+        } catch (err) {
+          if (err instanceof WrongNetworkError) {
+            const resolution = await defaultNetworkRecoveryStore.beginRecovery({
+              mismatch: err.mismatch,
+              walletId: err.walletId,
+              walletName: adapter.name,
+            });
+            if (resolution.outcome === "cancelled") {
+              throw err;
+            }
+            if (resolution.outcome === "account-changed") {
+              setState((s) => ({
+                ...s,
+                address: resolution.actualAddress,
+              }));
+              throw new StaleWalletAccountError(
+                resolution.expectedAddress,
+                resolution.actualAddress
+              );
+            }
+            activeNetwork = resolution.networkPassphrase;
+            setState((s) => ({ ...s, network: activeNetwork }));
+            continue;
+          }
+          throw err;
+        }
+      }
     },
-    [state.network]
+    []
   );
 
   return (
@@ -144,6 +270,11 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       value={{ ...state, connect, disconnect, signTransaction }}
     >
       {children}
+      <NetworkRecoveryPrompt
+        store={defaultNetworkRecoveryStore}
+        onProbe={probeActiveWallet}
+        supportsPolling={state.walletId !== "albedo"}
+      />
     </WalletContext.Provider>
   );
 }
@@ -162,4 +293,12 @@ export function useWallet(): WalletContextValue {
     throw new Error("useWallet must be used inside <WalletProvider>");
   }
   return ctx;
+}
+
+/**
+ * Returns the current wallet context when inside a `<WalletProvider>`, or `null`
+ * when rendered standalone (e.g., Storybook or isolated component tests).
+ */
+export function useOptionalWallet(): WalletContextValue | null {
+  return useContext(WalletContext);
 }

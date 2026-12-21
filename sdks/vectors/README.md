@@ -94,3 +94,25 @@ and want to capture live events instead, decode `getEvents().valueXdr` into a
 3. Regenerate and inspect the `expected` block: it is the oracle every SDK must
    match.
 4. Run `make -C sdks check`.
+
+## Scheduled-intent lifecycle coverage (#886)
+
+Sequence vectors carry `preconditions` and ordered `steps`; each step states
+`stateBefore`, the transaction/result/events, and `stateAfter`. Error codes
+cite `contracts/stream-admin/src/lib.rs`: execute checks Pending
+`IntentNotPending` (19), expiry `now >= expires_at` `IntentExpired` (21,
+expiry boundary inclusive), due `now < occurrence_due`
+`IntentNotYetExecutable` (20, due boundary inclusive); cancel checks Pending
+(19), sender `NotAuthorized` (12), expiry (21), window
+`now >= execute_after` `IntentNotCancellable` (22). Execute is permissionless
+for any keeper; cancel is sender-only.
+
+| Sequence | Steps | Expected |
+|---|---|---|
+| lifecycle-schedule-execute | schedule, execute | Pending to Executed |
+| lifecycle-schedule-cancel-execute-fails | cancel, execute | Cancelled, then 19 |
+| lifecycle-execute-before-due | schedule, execute early | 20, stays Pending |
+| lifecycle-execute-after-expiry | schedule, execute expired | 21, stays Pending |
+| lifecycle-double-execute | execute, execute | Executed, then 19 |
+| lifecycle-cancel-after-execute | execute, cancel | Executed, then 19 |
+| lifecycle-non-owner-cancel | schedule, recipient cancel | 12, stays Pending |

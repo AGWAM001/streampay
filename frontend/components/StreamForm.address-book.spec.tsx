@@ -23,6 +23,8 @@ vi.mock("@/lib/stellar", () => ({
 vi.mock("@/app/actions", () => ({
   readMultisigConfigAction: vi.fn(async () => null),
   readStreamPolicyAction: vi.fn(async () => null),
+  readApprovedTemplateAction: vi.fn(async () => null),
+  readLatestTemplateVersionAction: vi.fn(async () => null),
 }));
 vi.mock("@/lib/multisig", () => ({
   isContractAddress: (address: string) => address.startsWith("C"),

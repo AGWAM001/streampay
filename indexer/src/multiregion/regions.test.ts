@@ -108,8 +108,9 @@ test("active-active regions converge once each folds the same journal", () => {
   const east = newStore();
   const west = newStore();
   const events = history();
-  // East receives the topped-up event before the withdrawn one, so the
-  // monotonic guard drops the late withdrawal there.
+  // East receives the topped-up event before the withdrawn one. Since #893 the
+  // store re-folds a stream's journal when a late event lands, so east already
+  // converges at ingest instead of dropping the late withdrawal.
   ingestAll(east, [events[0], events[2], events[1], events[3]]);
   ingestAll(west, events);
 
@@ -117,18 +118,19 @@ test("active-active regions converge once each folds the same journal", () => {
     { regionId: "us-east", streams: east.listAllStreams(), watermark: 14 },
     { regionId: "eu-west", streams: west.listAllStreams(), watermark: 14 },
   ]);
-  assert.equal(before.converged, false);
-  assert.deepEqual(before.divergentStreams, ["1"]);
-  assert.equal(east.getStream("1")!.withdrawn, "300");
+  assert.equal(before.converged, true);
+  assert.deepEqual(before.divergentStreams, []);
+  assert.equal(east.getStream("1")!.withdrawn, "400");
   assert.equal(west.getStream("1")!.withdrawn, "400");
 
-  // The late event is still journalled, so the fold recovers it deterministically.
+  // The journal fold agrees with the live projection in both regions.
   const folded = foldStream(east, "1")!;
   assert.equal(folded.withdrawn, "400");
   assert.deepEqual(foldStream(west, "1"), folded);
 
+  // Nothing left to repair: ingest already reached the fold's state.
   const repair = reconcileRegion(east);
-  assert.deepEqual(repair.repaired, ["1"]);
+  assert.deepEqual(repair.repaired, []);
 
   const after = compareRegions([
     { regionId: "us-east", streams: east.listAllStreams(), watermark: 14 },

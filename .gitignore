@@ -111,6 +111,10 @@ override.tf.json
 # bundle manifest hashes files that only exist after install.sh runs.
 infra/terraform/stacks/*/build/
 
+# Java SDK build output
+sdks/java/.gradle/
+sdks/java/build/
+
 # SDK conformance artifacts and sandbox state
 sdks/conformance/out/
 sdks/conformance/.sandbox-state.json

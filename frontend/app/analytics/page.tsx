@@ -20,10 +20,13 @@ import {
 } from "../../lib/analytics";
 import { fetchStreamsFor } from "../../lib/stellar";
 import { useT } from "../../lib/i18n/provider";
+import { useWallet } from "../../lib/wallet-context";
+import { APP_NETWORK_LABEL, labelForPassphrase } from "../../lib/network";
 import EmptyState from "../../components/EmptyState";
 import PayrollReportBuilder from "../../components/PayrollReportBuilder";
 import type { PayrollAggregateRow, PayrollPeriod } from "../../lib/payroll-report";
 import TemplateAnalyticsPanel from "../../components/TemplateAnalyticsPanel";
+import EvidenceChecklist from "../../components/EvidenceChecklist";
 
 // Lazy-loaded chart components.
 const TimeSeriesChart = lazy(() => import("../../components/charts/TimeSeriesChart"));
@@ -47,8 +50,16 @@ const WINDOW_DAYS: Record<Window, number> = {
 
 export default function AnalyticsPage() {
   const t = useT();
+  const { address: walletAddress, network: walletNetwork } = useWallet();
   const [address, setAddress] = useState("");
+  const effectiveAddress = address.trim() || walletAddress || "";
+  const walletLabel = walletNetwork ? labelForPassphrase(walletNetwork) : null;
+  const checklistNetwork =
+    walletLabel === "testnet" || walletLabel === "public"
+      ? walletLabel
+      : APP_NETWORK_LABEL;
   const [streams, setStreams] = useState<AnalyticsStream[]>([]);
+  const [loadedAddress, setLoadedAddress] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [window, setWindow] = useState<Window>("30d");
@@ -96,12 +107,12 @@ export default function AnalyticsPage() {
   }, []);
 
   const load = useCallback(async () => {
-    if (!address.trim()) return;
+    if (!effectiveAddress) return;
     setLoading(true);
     setError(null);
     setStaleNote(null);
     try {
-      const raw = await fetchStreamsFor(address.trim(), "recipient");
+      const raw = await fetchStreamsFor(effectiveAddress, "recipient");
       const mapped: AnalyticsStream[] = raw.map((s) => ({
         id: String(s.id),
         token: String(s.token),
@@ -112,13 +123,14 @@ export default function AnalyticsPage() {
         status: String(s.status),
       }));
       setStreams(mapped);
+      setLoadedAddress(effectiveAddress);
       setStaleNote(DATA_SOURCE_NOTE);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
-  }, [address]);
+  }, [effectiveAddress]);
 
   // Active streams only.
   const active = streams.filter((s) => s.status === "Active");
@@ -159,12 +171,14 @@ export default function AnalyticsPage() {
         />
         <button
           onClick={load}
-          disabled={loading || !address.trim()}
+          disabled={loading || !effectiveAddress}
           style={{ padding: "0.5rem 1.25rem", borderRadius: 6, background: "var(--accent-strong)", color: "var(--foreground-on-accent)", border: "none", cursor: "pointer" }}
         >
           {loading ? "Loading…" : "Analyse"}
         </button>
       </div>
+
+      <div id="analytics-streams">
 
       {error && (
         <p role="alert" style={{ color: "var(--status-danger)", marginBottom: "1rem" }}>
@@ -219,6 +233,7 @@ export default function AnalyticsPage() {
       )}
 
       {/* Per-token time-series charts — lazy */}
+      <div id="analytics-charts">
       {Object.entries(tokenGroups).map(([token, tokenStreams]) => {
         const pts = buildAggregatedTimeSeries(tokenStreams, fromTime, toTime, 60);
         const shortToken = token.slice(0, 12) + "…";
@@ -236,16 +251,28 @@ export default function AnalyticsPage() {
           </section>
         );
       })}
+      </div>
 
       {/* Per-stream projection table — lazy */}
       {active.length > 0 && (
-        <section style={{ marginTop: "2.5rem" }}>
+        <section id="analytics-projections" style={{ marginTop: "2.5rem" }}>
           <h2 style={{ fontSize: "1.1rem", marginBottom: "0.75rem" }}>Stream Projections</h2>
           <Suspense fallback={<div aria-busy="true">Loading projections…</div>}>
             <StreamProjectionTable streams={active} nowSeconds={now} />
           </Suspense>
         </section>
       )}
+      </div>
+
+      {/* Compliance evidence checklist — Issue #870 */}
+      <div style={{ marginTop: "2.5rem" }}>
+        <EvidenceChecklist
+          address={effectiveAddress}
+          network={checklistNetwork}
+          streams={loadedAddress === effectiveAddress ? streams : []}
+          indexerAvailable={error === null}
+        />
+      </div>
 
       {/* Payroll reporting (#802): indexer aggregates + client-side export */}
       <section style={{ marginTop: "2.5rem" }}>

@@ -82,6 +82,25 @@ export interface WalletAdapter {
    * Implementations that have no persistent session state may no-op here.
    */
   disconnect(): void;
+
+  /**
+   * Queries the wallet's currently active network passphrase, when supported.
+   * Must not throw when the wallet is unavailable — return `{ error }` instead
+   * so pre-sign guards never produce false blocks.
+   */
+  getNetwork?(): Promise<{ networkPassphrase?: string; error?: unknown }>;
+
+  /**
+   * Queries the wallet's currently active public key, when supported.
+   * Used by the pre-sign guard to detect account + network switches together.
+   */
+  getAddress?(): Promise<string | null>;
+
+  /**
+   * Clears any locally cached network-mismatch state (used by intent-based
+   * wallets such as Albedo when the user asks to re-check and retry).
+   */
+  clearNetworkMismatch?(): void;
 }
 
 /**

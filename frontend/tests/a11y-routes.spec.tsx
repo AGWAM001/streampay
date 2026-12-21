@@ -31,6 +31,7 @@ import PasskeyPage from "@/app/passkey/page";
 import PaymentLinkPage from "@/app/pay/[ref]/page";
 import SettingsPage from "@/app/settings/page";
 import NotificationsSettingsPage from "@/app/settings/notifications/page";
+import ScreeningSettingsPage from "@/app/settings/screening/page";
 import TelemetrySettingsPage from "@/app/settings/telemetry/page";
 import WebhooksSettingsPage from "@/app/settings/webhooks/page";
 import CalendarSettingsPage from "@/app/settings/calendar/page";
@@ -44,6 +45,7 @@ import ComparePage from "@/app/compare/page";
 import ListingsPage from "@/app/listings/page";
 import TemplatesPage from "@/app/templates/page";
 import TemplateHistoryPage from "@/app/templates/[id]/history/page";
+import StatusPage from "@/app/status/page";
 
 const RECIPIENT = "GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U";
 
@@ -188,6 +190,7 @@ vi.mock("@/app/actions", () => ({
   readStreamAction: vi.fn(async () => fixtures.stream),
   readAvailableAction: vi.fn(async () => "123450000"),
   readApprovedTemplateAction: vi.fn(async () => null),
+  readLatestTemplateVersionAction: vi.fn(async () => null),
   readTemplateGalleryAction: vi.fn(async () => ({ status: "unavailable", reason: "fixture", fetchedAt: new Date().toISOString() })),
   readAssetPreflightAction: vi.fn(async () => null),
   readRefundTargetAction: vi.fn(async () => null),
@@ -295,15 +298,38 @@ beforeEach(() => {
       const url = String(input);
       const body = url.includes("/api/webhooks")
         ? []
-        : {
-            enabled: true,
-            summary: [],
-            listings: [],
-            items: [],
-            data: [],
-            subscriptions: [],
-            staleness: null,
-          };
+        : url.includes("/api/status")
+          ? {
+              generatedAt: "2026-01-15T12:00:00.000Z",
+              stale: false,
+              lastSuccessfulAt: "2026-01-15T12:00:00.000Z",
+              overall: "operational",
+              components: [
+                {
+                  id: "indexer",
+                  state: "operational",
+                  lastCheckedAt: "2026-01-15T12:00:00.000Z",
+                  metrics: {
+                    ledgerLagSeconds: 2,
+                    lastProcessedAt: "2026-01-15T11:59:58.000Z",
+                    webhookFailureRate: 0,
+                    webhookPending: 0,
+                  },
+                },
+              ],
+              uptime: { indexer: { hours24: 100, days7: 99.9, days90: 99.9 } },
+              incidents: [],
+              maintenance: [],
+            }
+          : {
+              enabled: true,
+              summary: [],
+              listings: [],
+              items: [],
+              data: [],
+              subscriptions: [],
+              staleness: null,
+            };
       return { ok: true, status: 200, json: async () => body };
     })
   );
@@ -419,6 +445,12 @@ describe("real-route WCAG 2.2 AA gate (#842)", () => {
     await expectNoAxeViolations("/settings/notifications");
   });
 
+  it("/settings/screening renders the real page with no axe violations", async () => {
+    await renderPage(<ScreeningSettingsPage />);
+    expect(container.querySelector("h1")?.textContent).toBeTruthy();
+    await expectNoAxeViolations("/settings/screening");
+  });
+
   it("/settings/telemetry renders the real page with no axe violations", async () => {
     await renderPage(<TelemetrySettingsPage />);
     expect(container.querySelector("h1")?.textContent).toBeTruthy();
@@ -499,6 +531,13 @@ describe("real-route WCAG 2.2 AA gate (#842)", () => {
     await renderPage(page);
     expect(container.querySelector("h1")?.textContent).toBeTruthy();
     await expectNoAxeViolations("/templates/[id]/history");
+  });
+
+  it("/status renders the real page with no axe violations", async () => {
+    const page = await StatusPage();
+    await renderPage(page);
+    expect(container.querySelector("h1")?.textContent).toBeTruthy();
+    await expectNoAxeViolations("/status");
   });
 });
 

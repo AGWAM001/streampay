@@ -194,15 +194,29 @@ pub fn next_intent_id(env: &Env) -> u64 {
     let key = ScheduleDataKey::NextIntentId;
     let id: u64 = env.storage().persistent().get(&key).unwrap_or(1);
     env.storage().persistent().set(&key, &id.saturating_add(1));
+    // The counter must never archive while intents exist: a reset counter
+    // would hand out an id that collides with a stored intent (#897).
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
     id
 }
 
 /// Loads an intent, or returns [`StreamError::IntentNotFound`].
 pub fn get_intent(env: &Env, id: u64) -> Result<ScheduledIntent, StreamError> {
+    let key = ScheduleDataKey::Intent(id);
+    let intent: ScheduledIntent = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .ok_or_else(|| reject(Branch::IntentNotFound))?;
+    // Extend on touch: a pending intent holding escrow must not archive
+    // before its deadline when keepers/senders interact with it (#897).
+    // (A simulated read cannot commit this; mutating entrypoints can.)
     env.storage()
         .persistent()
-        .get(&ScheduleDataKey::Intent(id))
-        .ok_or_else(|| reject(Branch::IntentNotFound))
+        .extend_ttl(&key, TTL_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+    Ok(intent)
 }
 
 /// Persists an intent and extends its storage TTL.
@@ -225,11 +239,14 @@ pub fn index_intent(env: &Env, intent: &ScheduledIntent) {
 
 /// Loads a sender's intent ids (creation order), paginated.
 pub fn sender_intents(env: &Env, sender: &Address, offset: u32, limit: u32) -> Vec<u64> {
-    let ids: Vec<u64> = env
-        .storage()
-        .persistent()
-        .get(&ScheduleDataKey::SenderIntents(sender.clone()))
-        .unwrap_or_else(|| Vec::new(env));
+    let key = ScheduleDataKey::SenderIntents(sender.clone());
+    let stored: Option<Vec<u64>> = env.storage().persistent().get(&key);
+    if stored.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+    }
+    let ids: Vec<u64> = stored.unwrap_or_else(|| Vec::new(env));
     let start = offset as usize;
     let end = (start + limit as usize).min(ids.len() as usize);
     if start >= ids.len() as usize {

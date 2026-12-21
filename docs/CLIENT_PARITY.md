@@ -13,16 +13,32 @@ builds the expected operation for each duration fixture.
 This repository has two TypeScript operation-building clients in this matrix:
 the frontend and `streampay-cli`. The generated TypeScript client in
 `sdks/typescript` is a third caller that is not yet in this matrix; it is
-checked against the shared conformance vectors in `sdks/vectors` instead.
+checked against the shared conformance vectors in `sdks/vectors` instead. The
+generated Go client (`sdks/go`, issue #815) is also checked against the shared
+vectors (`go test ./...` in CI); it covers both the core and admin contracts,
+with `*big.Int` for i128/u128 and forward-compatible unknown contract errors.
 Wiring it into these fixtures belongs with deciding which caller migrates
 onto it.
 
+Write-path idempotency semantics (client-generated keys, journaled signed
+envelopes, conflict/expiry rules) are shared by the Rust and Python SDKs and
+the CLI, mirroring the TypeScript submit-retry pipeline; see
+[`IDEMPOTENCY.md`](IDEMPOTENCY.md) for the guarantee boundaries. There is no
+on-chain registry, so parity here is about client behaviour, not contract
+support.
+
 Error classification parity across the TypeScript, Rust, Python, and React
+Error classification parity across the TypeScript, Rust, Python, Go, and React
 SDKs and the CLI is covered separately: every contract code and synthetic
+Error classification parity across the TypeScript, Rust, Python, Java, and
+React SDKs and the CLI is covered separately: every contract code and synthetic
 transport error maps to one category/retryable/hint/machineCode in
 [`ERROR_TAXONOMY.md`](ERROR_TAXONOMY.md) (fixture
 `sdks/spec/error-taxonomy.json`), and each SDK's parity test diffs its
 generated table — contract and synthetic entries — against that fixture.
+The generated Java client in `sdks/java` is checked against the shared
+conformance vectors in `sdks/vectors` (including error vectors) and runs the
+same taxonomy parity test.
 The matrix does not drive Freighter signing, submit operations to an RPC server,
 or cover pause, resume, cancel, top-up, authorization failures, and zero-max
 withdrawals. Fixture addresses are valid serialization inputs, not deployed

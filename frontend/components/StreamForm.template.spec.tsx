@@ -24,10 +24,12 @@ vi.mock("@/app/actions", () => ({
   readMultisigConfigAction: vi.fn(async () => null),
   readStreamPolicyAction: vi.fn(async () => null),
   readApprovedTemplateAction: vi.fn(async () => null),
+  readLatestTemplateVersionAction: vi.fn(async () => null),
 }));
 // The trustline assistant (#865) reads the wallet; this suite has no wallet connected.
 vi.mock("@/lib/wallet-context", () => ({
   useWallet: () => ({ address: null, network: null, signTransaction: vi.fn() }),
+  useOptionalWallet: () => null,
 }));
 vi.mock("@/lib/multisig", () => ({
   isContractAddress: (address: string) => address.startsWith("C"),

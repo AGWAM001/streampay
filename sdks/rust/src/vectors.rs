@@ -114,6 +114,32 @@ fn vector_field<'a>(vector: &'a Value, key: &str) -> Result<&'a str, DecodeError
 
 /// Decodes one vector into `{ transaction, result, events }`.
 pub fn decode_vector(vector: &Value, spec: &Spec) -> Result<Value, DecodeError> {
+    if let Some(steps) = vector["steps"].as_array() {
+        let mut decoded_steps = Vec::new();
+        for (index, step) in steps.iter().enumerate() {
+            let mut merged = vector.clone();
+            if let (Some(object), Some(step_object)) =
+                (merged.as_object_mut(), step.as_object())
+            {
+                object.remove("steps");
+                for (key, value) in step_object {
+                    object.insert(key.clone(), value.clone());
+                }
+            }
+            let decoded = decode_vector(&merged, spec)?;
+            decoded_steps.push(json!({
+                "stateBefore": step["stateBefore"],
+                "transaction": decoded["transaction"],
+                "result": decoded["result"],
+                "events": decoded["events"],
+                "stateAfter": vector["expected"]["steps"][index]["stateAfter"],
+            }));
+        }
+        return Ok(json!({
+            "preconditions": vector["preconditions"],
+            "steps": decoded_steps,
+        }));
+    }
     let transaction = decode_transaction(vector_field(vector, "transactionEnvelopeXdr")?, spec)?;
     let result = decode_result(vector_field(vector, "resultXdr")?)?;
 

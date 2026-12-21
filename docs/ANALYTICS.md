@@ -1,6 +1,6 @@
 # Materialized Analytics
 
-The indexer maintains four SQLite materialized views over its transactional
+The indexer maintains six SQLite materialized views over its transactional
 outbox journal. Dashboards read these aggregates instead of scanning `streams`.
 The design and recovery contract for issue #581 live here; operational triage is
 in [RUNBOOK §10](RUNBOOK.md#10-materialized-analytics-alert-triage).
@@ -63,6 +63,106 @@ freshness, not ordering keys.
 
 Unknown journal event names advance the watermark and increment
 `events_skipped_unknown`; they do not invent zero-valued financial facts.
+The cohort views follow the same rule: an unknown event updates watermarks and
+skips cohort activity.
+
+## Cohort analytics
+
+Cohort views answer whether payroll relationships last and complete. They are
+folded from the same journal and update in the same refresh/rebuild
+transaction as the cash-flow views. Terms: [cohort](GLOSSARY.md#cohort),
+[partial period](GLOSSARY.md#partial-period), and
+[small-cohort suppression](GLOSSARY.md#small-cohort-suppression).
+
+### Definitions
+
+- **Granularity.** `week` is a 7-day bucket aligned to the Unix epoch
+  (Thursday 00:00 UTC); `month` is the UTC calendar month. A cohort is
+  identified by its period start (`cohort_start_ms`), token and kind.
+- **First activity.** `stream` cohorts use the `stream_created` event time.
+  `sender` and `recipient` cohorts are keyed by `(address, token)` and use the
+  earliest priced journal event in which the address holds that role
+  (creation, or an accepted ownership/sender transfer that first names it).
+  A recipient with streams from many senders is counted **once** in its
+  earliest cohort per token, never once per sender or stream. Later transfers
+  do not move an existing cohort.
+- **Retention.** For each cohort and period offset `N` (0 = cohort period),
+  `active_count` is the number of members with at least one priced lifecycle
+  event in that period; `claiming_count` is the number with a withdrawal or
+  cancellation settlement (`amount > 0` / `recipient_amount > 0`) in that
+  period. Rates are counts divided by `cohort_size` (the period-0 active
+  count), formatted as a 6-decimal truncated string in `0..1`.
+- **Lifecycle funnel.** Stream cohorts count `streams_created`, then
+  `streams_first_claimed` (at least one `withdrawn` event), then exclusive
+  terminal outcomes: `streams_completed` (a withdrawal reached the full
+  deposit), `streams_cancelled` (`stream_cancelled` before completion), and
+  `streams_expired` (still active at the event-time watermark and `end_ms` is
+  at or before it). Remaining streams are `streams_active`. Conversion,
+  completion and cancellation rates divide those counts and are null when the
+  denominator is zero. `median_time_to_first_claim_ms` is the median of
+  `first_claim_event_ms - stream_created_event_ms` over claimed streams in
+  the cohort, computed with `BigInt` (even counts with an odd sum report the
+  exact `.5` value, never a float).
+- **Censoring.** A period cell is `partial_period: true` when the latest
+  applied event time is earlier than the period's end (or the cohort period
+  is still open for funnels). Incomplete retention cells carry `null` counts
+  and rates instead of a misleading `0.000000`; complete periods with no
+  activity legitimately report zero.
+- **Reorgs and replay.** First-activity membership is derived by the fold and
+  persisted in `analytics_cohort_members` / `analytics_cohort_streams`.
+  A reorg retraction marks analytics dirty in the retraction transaction; the
+  next refresh runs the same whole-journal rebuild as the other views, which
+  clears the cohort tables and recomputes membership from the surviving
+  journal. Consequently retracting a cohort-defining first event moves the
+  cohort to the next surviving activity, and incremental refreshes agree with
+  rebuilds row-for-row.
+- **Performance.** Reads touch only the materialized cohort tables
+  (`analytics_cohort_retention`, `analytics_cohort_streams`); no request scans
+  the journal or `events` table.
+
+### Privacy suppression
+
+Every `/api/analytics/*` route is portfolio-wide: the analytics bearer token or
+`analytics:read` API key grants the whole indexer portfolio, not a tenant
+subset. Cohort aggregates are therefore always treated as exposed beyond the
+owning tenant and are suppressed when a cohort has fewer than
+`ANALYTICS_COHORT_MIN_SIZE` members (default `5`). A suppressed row keeps its
+descriptor (`granularity`, `token`, `kind`/stream cohort, `cohort_start_ms`,
+`period_index`) and sets `suppressed: true`; every metric, size and rate in
+that row is `null`, so the exact small cohort size is not revealed. No query
+parameter disables suppression.
+
+### API and export
+
+The cohort routes accept the shared freshness gates (`min_ledger`,
+`max_lag_events`, `wait_ms`) and the same authentication as other analytics
+routes. `granularity` is `week` (default) or `month`.
+
+| Method | Path | Parameters |
+|---|---|---|
+| `GET` | `/api/analytics/cohorts/retention` | optional `token`, `kind` (`sender`, `recipient`, `stream`), `periods` (1–104, default 12), `format` (`json` or `csv`) |
+| `GET` | `/api/analytics/cohorts/funnel` | optional `token`, `format` (`json` or `csv`) |
+
+JSON responses use the standard `{ view, data, staleness, waited_ms }` envelope;
+`data` carries `schema_version: "streampay.cohort-export/v1"`, the filters,
+`as_of_ms`, `min_cohort_size` and sorted rows. CSV responses use the same
+`schema_version` value as the first column and `text/csv; charset=utf-8` with
+`Content-Disposition: attachment`. The stable columns are:
+
+Retention CSV (`cohort-retention-<granularity>.csv`):
+`schema_version, granularity, kind, token, cohort_start_ms, period_index,
+cohort_size, active_count, claiming_count, active_rate, claiming_rate,
+partial_period, suppressed`.
+
+Funnel CSV (`cohort-funnel-<granularity>.csv`):
+`schema_version, granularity, token, cohort_start_ms, cohort_size,
+streams_created, streams_first_claimed, streams_completed, streams_cancelled,
+streams_expired, streams_active, conversion_created_to_first_claim,
+conversion_first_claim_to_completed, completion_rate, cancellation_rate,
+median_time_to_first_claim_ms, partial_period, suppressed`.
+
+Rows are sorted by `cohort_start_ms`, then `token`, then `kind` (retention) or
+`period_index`; null cells are empty CSV fields and booleans are `true`/`false`.
 
 ## Refresh, watermarks, and recovery
 
@@ -117,6 +217,7 @@ later enable analytics on that uncertified history without a fresh reindex.
 | `ANALYTICS_ENABLED` | `1` | `0` disables the worker and makes operational routes answer `503 analytics_disabled` |
 | `START_LEDGER` | required | First ledger to ingest; must precede the contract's first event when analytics is enabled |
 | `ANALYTICS_BUCKET_MS` | `3600000` | Accrual and ladder bucket width |
+| `ANALYTICS_COHORT_MIN_SIZE` | `5` | Minimum cohort size before aggregate cohort metrics are suppressed |
 | `ANALYTICS_REFRESH_MS` | `1000` | Worker cadence |
 | `ANALYTICS_BATCH_SIZE` | `500` | Maximum journal rows per refresh transaction |
 | `ANALYTICS_SLO_MS` | `30000` | Maximum event-time age; lag must also be no more than one batch |
@@ -176,6 +277,8 @@ overstating the depth trusts spoofable forwarding headers.
 | `GET` | `/api/analytics/assets/aggregates` | Per-asset volume/claim aggregates; optional `token`, `from_ms`, `to_ms`, and gates |
 | `GET` | `/api/analytics/accrual` | Buckets; optional `token`, `from_ms`, `to_ms`, `limit` (1–10000), and gates |
 | `GET` | `/api/analytics/forecast` | Rate-ladder projection; requires `token`, optional `at_ms`, `horizon_ms`, and gates |
+| `GET` | `/api/analytics/cohorts/retention` | Cohort retention matrix; optional `granularity`, `token`, `kind`, `periods`, `format`, and gates |
+| `GET` | `/api/analytics/cohorts/funnel` | Cohort lifecycle funnel, counts and rates; optional `granularity`, `token`, `format`, and gates |
 | `POST` | `/api/analytics/refresh` | Run one budgeted worker tick |
 | `POST` | `/api/analytics/rebuild` | Atomically rebuild; optional JSON `{ "reason": "..." }` |
 | `GET` | `/api/analytics/refresh/stats` | Durable store counters and worker counters |
@@ -238,7 +341,10 @@ pause/resume visibility and batch boundaries, paused top-ups, full-withdrawal
 depletion, cancellation-stop recovery, refund routing and transfer rights,
 fractional, expired, and same-bucket forecasts, complete-history upgrade refusal,
 SLO and blocking gates, non-default worker budgets, privacy, bearer denial,
-mutation throttling, and HTTP request bounds.
+mutation throttling, HTTP request bounds, cohort assignment/retention/funnel
+fixtures, incremental-vs-rebuild cohort parity, first-event retraction,
+small-cohort suppression, partial-period censoring, exact `BigInt` medians,
+and CSV/JSON cohort export schemas.
 
 ```bash
 cd indexer

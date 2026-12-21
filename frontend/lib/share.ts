@@ -31,6 +31,28 @@ export function paymentRefFromUrl(url: string): string | null {
   }
 }
 
+/** Path form for a read-only public stream share link (issue #906). */
+export function canonicalPublicStreamPath(ref: string): string {
+  return `/share/${ref.trim()}`;
+}
+
+/** Absolute URL for a read-only public stream share link and its QR payload. */
+export function canonicalPublicStreamUrl(ref: string, origin: string): string {
+  const base = origin.replace(/\/+$/, "");
+  return `${base}${canonicalPublicStreamPath(ref)}`;
+}
+
+/** Extracts the share reference from a canonical public stream share URL. */
+export function publicStreamRefFromUrl(url: string): string | null {
+  try {
+    const { pathname } = new URL(url);
+    const match = pathname.match(/^\/share\/([^/]+)$/);
+    return match ? decodeURIComponent(match[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** SVG string for the exact payload a scanner would read. */
 export function shareQrSvg(url: string): string {
   return renderSVG(url, {

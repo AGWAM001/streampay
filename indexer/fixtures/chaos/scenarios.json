@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "description": "Adversarial delivery orderings. Every shuffle is driven by the listed seed (mulberry32); there is no wall-clock or Math.random dependence.",
+  "orderings": [
+    {
+      "id": "duplicate-all",
+      "kind": "duplicate-adjacent",
+      "batchSize": 3
+    },
+    {
+      "id": "replay-all",
+      "kind": "replay-pass",
+      "batchSize": 3
+    },
+    {
+      "id": "reversed-windows-4",
+      "kind": "reverse-windows",
+      "window": 4,
+      "batchSize": 3
+    },
+    {
+      "id": "reverse-all",
+      "kind": "reverse-all",
+      "batchSize": 3
+    },
+    {
+      "id": "shuffle-seed-1",
+      "kind": "shuffle",
+      "seed": 1,
+      "batchSize": 3
+    },
+    {
+      "id": "shuffle-seed-7",
+      "kind": "shuffle",
+      "seed": 7,
+      "batchSize": 2
+    },
+    {
+      "id": "shuffle-seed-42",
+      "kind": "shuffle",
+      "seed": 42,
+      "batchSize": 5
+    },
+    {
+      "id": "shuffle-seed-20260101",
+      "kind": "shuffle",
+      "seed": 20260101,
+      "batchSize": 1
+    },
+    {
+      "id": "shuffle-duplicate-seed-9",
+      "kind": "shuffle-duplicate",
+      "seed": 9,
+      "batchSize": 4
+    }
+  ],
+  "gap": {
+    "from": 111,
+    "to": 134,
+    "fillSeed": 3,
+    "fillBatchSize": 2,
+    "description": "Ledgers 111..134 are skipped (retention trim). Stream 1's cancel and stream 2's create/withdraw/top-up live inside it; stream 2's later withdraw does not."
+  }
+}

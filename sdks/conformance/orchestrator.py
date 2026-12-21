@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Cross-SDK conformance orchestrator.
 
-Runs the TypeScript, Rust and Python clients against one sandbox and one
-vector suite, then compares every decoded payload with the recorded
+Runs the TypeScript, Rust, Python and Java clients against one sandbox and
+one vector suite, then compares every decoded payload with the recorded
 expectation and with every other client. It is deliberately dependency-free
 (stdlib only) and every external effect is an injectable command, so the
 lifecycle can be tested without Docker, a network or a Rust toolchain.
@@ -22,7 +22,8 @@ Failure discipline
 Usage
   python3 sdks/conformance/orchestrator.py
   python3 sdks/conformance/orchestrator.py --client typescript="node ..." \
-      --client rust="cargo run ..." --client python="python3 -m ..."
+      --client rust="cargo run ..." --client python="python3 -m ..." \
+      --client java="java -cp sdks/java/build/classes/java/main ..."
   python3 sdks/conformance/orchestrator.py --live \
       --sandbox "python3 sdks/conformance/sandbox.py"
 """
@@ -54,6 +55,10 @@ DEFAULT_CLIENTS = {
         "--example conformance -- {vectors}"
     ),
     "python": "env PYTHONPATH=sdks/python python3 -m streampay.conformance {vectors}",
+    "java": (
+        "java -cp sdks/java/build/classes/java/main "
+        "com.streampay.sdk.conformance.ConformanceMain {vectors}"
+    ),
 }
 LIVE_ENV = "STREAMPay_CONFORMANCE_LIVE"
 

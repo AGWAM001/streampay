@@ -76,6 +76,29 @@ sdks/mobile/scripts/smoke-kotlin.sh
 sdks/mobile/scripts/smoke-swift.sh
 ```
 
-CI runs the freshness check, host tests, `uniffi-bindgen`, and both compile
-smoke tests. The UDL is the reviewed interface; do not hand-edit
-`error_catalog.rs` or `bindings/INTERFACE`.
+CI runs the freshness check, host tests, `uniffi-bindgen`, and the smoke matrix.
+The UDL is the reviewed interface; do not hand-edit `error_catalog.rs` or
+`bindings/INTERFACE`.
+
+## Smoke-test matrix
+
+The CI smoke job (`.github/workflows/sdk.yml`, `mobile`) declares a matrix over
+two dimensions:
+
+| Platform | Client construction | Read call encoding | Error mapping | Vector conformance subset |
+|---|---|---|---|---|
+| Kotlin | `streamPayClientConstructionSmoke` | `streamPayReadCallEncodingSmoke` | `streamPayErrorMappingSmoke` | `streamPayVectorConformanceSmoke` |
+| Swift  | `streamPayClientConstructionSmoke` | `streamPayReadCallEncodingSmoke` | `streamPayErrorMappingSmoke` | `streamPayVectorConformanceSmoke` |
+
+Each cell maps to one function in `smoke/kotlin/StreamPaySmoke.kt` /
+`smoke/swift/StreamPaySmoke.swift`. The smoke scripts generate the bindings,
+then compile (and, where toolchains are available, run) the smoke file against
+them. A failure in any cell fails the job; an unavailable toolchain is reported
+as an explicit `skip` with a reason rather than a silent pass.
+
+Run locally:
+
+```bash
+sdks/mobile/scripts/smoke-kotlin.sh
+sdks/mobile/scripts/smoke-swift.sh
+```

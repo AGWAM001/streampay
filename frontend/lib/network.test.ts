@@ -13,13 +13,18 @@ import {
   PUBLIC_PASSPHRASE,
   TESTNET_PASSPHRASE,
   checkWalletNetwork,
+  createNetworkRecoveryStore,
   createNetworkWarningStore,
+  evaluatePreSignGuard,
   explorerContractUrl,
   findNetworkMismatch,
   labelForPassphrase,
   mismatchHint,
+  mismatchSafetyNote,
   networkDisplayName,
+  passphraseForNetworkLabel,
   truncateContractId,
+  walletSwitchSteps,
 } from "./network.ts";
 
 describe("passphrase constants", () => {
@@ -239,5 +244,216 @@ describe("checkWalletNetwork", () => {
     const after = store.getState();
     assert.notEqual(after, before);
     assert.equal(store.getState(), after);
+  });
+});
+
+describe("passphraseForNetworkLabel & wallet-specific hints (#905)", () => {
+  it("maps short network labels and preserves unknown passphrases verbatim", () => {
+    assert.equal(passphraseForNetworkLabel("testnet"), TESTNET_PASSPHRASE);
+    assert.equal(passphraseForNetworkLabel("public"), PUBLIC_PASSPHRASE);
+    assert.equal(passphraseForNetworkLabel("MAINNET"), PUBLIC_PASSPHRASE);
+    assert.equal(
+      passphraseForNetworkLabel("Test SDF Future Network ; October 2022"),
+      "Test SDF Future Network ; October 2022"
+    );
+  });
+
+  it("provides wallet-specific hints and switch steps for Freighter and Albedo", () => {
+    const mismatch = findNetworkMismatch(
+      { networkPassphrase: PUBLIC_PASSPHRASE },
+      "testnet"
+    );
+    assert.ok(mismatch);
+
+    assert.match(mismatchHint(mismatch, "freighter"), /Freighter/);
+    assert.match(mismatchHint(mismatch, "albedo"), /Albedo/);
+    assert.ok(walletSwitchSteps(mismatch, "freighter").some((s) => /Freighter/.test(s)));
+    assert.ok(walletSwitchSteps(mismatch, "albedo").some((s) => /Albedo/.test(s)));
+  });
+
+  it("makes clear no real funds moved when app targets public network", () => {
+    const dangerous = findNetworkMismatch(
+      { networkPassphrase: TESTNET_PASSPHRASE },
+      "public"
+    );
+    assert.ok(dangerous);
+    const note = mismatchSafetyNote(dangerous);
+    assert.match(note, /Nothing was submitted/i);
+    assert.match(note, /no real funds moved/i);
+  });
+});
+
+describe("evaluatePreSignGuard (#905)", () => {
+  it("allows signing when the wallet matches the app network", async () => {
+    const warningStore = createNetworkWarningStore();
+    const res = await evaluatePreSignGuard({
+      fetchNetwork: async () => ({ networkPassphrase: TESTNET_PASSPHRASE }),
+      appLabel: "testnet",
+      warningStore,
+    });
+    assert.equal(res.outcome, "allow");
+    assert.equal(res.check.state, "match");
+    assert.equal(warningStore.getState().warning, null);
+  });
+
+  it("blocks signing on mismatch even after the badge warning was dismissed", async () => {
+    const warningStore = createNetworkWarningStore();
+    const mismatch = {
+      appLabel: "testnet" as const,
+      walletLabel: "public" as const,
+      walletPassphrase: PUBLIC_PASSPHRASE,
+    };
+    warningStore.report({ state: "mismatch", mismatch });
+    warningStore.dismiss();
+    assert.equal(warningStore.getState().dismissed, true);
+
+    const res = await evaluatePreSignGuard({
+      fetchNetwork: async () => ({ networkPassphrase: PUBLIC_PASSPHRASE }),
+      appLabel: "testnet",
+      warningStore,
+    });
+    assert.equal(res.outcome, "block");
+    if (res.outcome === "block") {
+      assert.equal(res.mismatch.walletLabel, "public");
+      assert.equal(res.mismatch.appLabel, "testnet");
+    }
+  });
+
+  it("blocks unknown/futurenet passphrases and preserves the reported passphrase", async () => {
+    const futurenet = "Test SDF Future Network ; October 2022";
+    const res = await evaluatePreSignGuard({
+      fetchNetwork: async () => ({ networkPassphrase: futurenet }),
+      appLabel: "testnet",
+    });
+    assert.equal(res.outcome, "block");
+    if (res.outcome === "block") {
+      assert.equal(res.mismatch.walletLabel, "unknown");
+      assert.equal(res.mismatch.walletPassphrase, futurenet);
+    }
+  });
+
+  it("does not produce a false block when the wallet does not answer", async () => {
+    const errored = await evaluatePreSignGuard({
+      fetchNetwork: async () => ({ error: { message: "disconnected" } }),
+      appLabel: "testnet",
+    });
+    assert.equal(errored.outcome, "allow");
+    if (errored.outcome === "allow") {
+      assert.equal(errored.check.state, "unavailable");
+    }
+
+    const thrown = await evaluatePreSignGuard({
+      fetchNetwork: async () => {
+        throw new Error("timeout");
+      },
+      appLabel: "testnet",
+    });
+    assert.equal(thrown.outcome, "allow");
+    if (thrown.outcome === "allow") {
+      assert.equal(thrown.check.state, "unavailable");
+    }
+  });
+
+  it("detects when wallet switched account and network together", async () => {
+    const res = await evaluatePreSignGuard({
+      fetchNetwork: async () => ({ networkPassphrase: PUBLIC_PASSPHRASE }),
+      fetchAddress: async () => "GBNEWACCOUNT00000000000000000000000000000000000000000000",
+      expectedAddress: "GAOLDACCOUNT00000000000000000000000000000000000000000000",
+      appLabel: "testnet",
+    });
+    assert.equal(res.outcome, "account-changed");
+    if (res.outcome === "account-changed") {
+      assert.equal(
+        res.actualAddress,
+        "GBNEWACCOUNT00000000000000000000000000000000000000000000"
+      );
+      assert.ok(res.mismatch);
+    }
+  });
+});
+
+describe("createNetworkRecoveryStore (#905)", () => {
+  const mismatch = {
+    appLabel: "testnet" as const,
+    walletLabel: "public" as const,
+    walletPassphrase: PUBLIC_PASSPHRASE,
+  };
+
+  it("transitions blocked -> checking -> idle (recovered) on successful re-check", async () => {
+    const store = createNetworkRecoveryStore();
+    const wait = store.beginRecovery({
+      mismatch,
+      walletId: "freighter",
+      walletName: "Freighter",
+    });
+
+    assert.equal(store.getState().status, "blocked");
+    assert.equal(store.getState().mismatch?.walletLabel, "public");
+
+    // Still wrong network -> stays blocked.
+    await store.recheck(async () => ({ outcome: "block", mismatch }), {
+      now: () => 1000,
+    });
+    assert.equal(store.getState().status, "blocked");
+    assert.equal(store.getState().lastCheckedAt, 1000);
+
+    // Switched to right network -> unblocks automatically.
+    await store.recheck(async () => ({
+      outcome: "allow",
+      check: { state: "match" },
+    }));
+    assert.equal(store.getState().status, "idle");
+    const resolution = await wait;
+    assert.equal(resolution.outcome, "recovered");
+    if (resolution.outcome === "recovered") {
+      assert.equal(resolution.networkPassphrase, TESTNET_PASSPHRASE);
+    }
+  });
+
+  it("deduplicates concurrent recovery prompts and ignores stale out-of-order probes", async () => {
+    const store = createNetworkRecoveryStore();
+    let notifications = 0;
+    store.subscribe(() => notifications++);
+
+    const p1 = store.beginRecovery({ mismatch, walletId: "freighter" });
+    const p2 = store.beginRecovery({ mismatch, walletId: "freighter" });
+    // Second identical beginRecovery must not trigger a duplicate transition.
+    assert.equal(notifications, 1);
+
+    let resolveSlow!: (v: Awaited<ReturnType<typeof evaluatePreSignGuard>>) => void;
+    const slowProbe = new Promise<Awaited<ReturnType<typeof evaluatePreSignGuard>>>(
+      (r) => {
+        resolveSlow = r;
+      }
+    );
+
+    const firstRecheck = store.recheck(() => slowProbe, { silent: true });
+    // Newer probe completes first and resolves recovery.
+    await store.recheck(
+      async () => ({ outcome: "allow", check: { state: "match" } }),
+      { silent: true }
+    );
+    assert.equal(store.getState().status, "idle");
+
+    // Stale slow probe arrives late with a mismatch — must be ignored!
+    resolveSlow({ outcome: "block", mismatch });
+    await firstRecheck;
+    assert.equal(store.getState().status, "idle");
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(r1.outcome, "recovered");
+    assert.equal(r2.outcome, "recovered");
+  });
+
+  it("resolves with cancelled when the user cancels recovery", async () => {
+    const store = createNetworkRecoveryStore();
+    const wait = store.beginRecovery({ mismatch, walletId: "albedo" });
+    store.cancel();
+    assert.equal(store.getState().status, "idle");
+    const res = await wait;
+    assert.equal(res.outcome, "cancelled");
+    if (res.outcome === "cancelled") {
+      assert.equal(res.walletId, "albedo");
+    }
   });
 });

@@ -65,6 +65,22 @@ export const DEFAULT_HOURLY_QUOTA = 10_000;
 export const PUBLIC_ROUTES: ReadonlyArray<{ method: string; path: string }> = [
   { method: "GET", path: "/health" },
   { method: "GET", path: "/graphql/schema" },
+  // Chat platform callbacks and interactions authenticate with the platform's
+  // own OAuth state / request signature, not a StreamPay API key.
+  { method: "GET", path: "/api/integrations/slack/oauth/callback" },
+  { method: "GET", path: "/api/integrations/discord/oauth/callback" },
+  { method: "POST", path: "/api/integrations/slack/interactions" },
+  { method: "POST", path: "/api/integrations/discord/interactions" },
+  // Public status surface (#814): the status page/API and subscription
+  // signup are public by design (rate-limited in the service; confirm /
+  // unsubscribe tokens are delivered only to the target). Admin incident
+  // routes under /api/admin/status/ are NOT public: they require
+  // operator:admin here plus the STATUS_ADMIN_TOKEN in the service.
+  { method: "GET", path: "/api/status" },
+  { method: "GET", path: "/status" },
+  { method: "POST", path: "/api/status/subscriptions" },
+  { method: "GET", path: "/api/status/subscriptions/confirm" },
+  { method: "GET", path: "/api/status/subscriptions/unsubscribe" },
 ];
 
 /**
@@ -85,11 +101,24 @@ export function normalizePath(path: string): string {
 export function requiredScope(method: string, rawPath: string): ApiKeyScope | null {
   const path = normalizePath(rawPath);
   if (PUBLIC_ROUTES.some((route) => route.method === method && route.path === path)) return null;
+  // Signed report download links (#872) carry their own HMAC-signed expiring
+  // credential; only this exact GET route is exempt from API-key auth. Any
+  // other path under /api/reports/ falls through to operator:admin.
+  if (method === "GET" && /^\/api\/reports\/[^/]+\/download$/.test(path)) return null;
   if (path === "/api/keys" || path.startsWith("/api/keys/")) return "keys:admin";
   // Rebuild/refresh mutate analytics state; a read key must not reach them.
   if (path === "/api/analytics/rebuild" || path === "/api/analytics/refresh") return "analytics:admin";
   if (path.startsWith("/api/analytics/")) return "analytics:read";
   if (path.startsWith("/api/webhooks/")) return "webhooks:admin";
+  // Chat app install/uninstall and channel management are operator actions
+  // (their public callbacks/interactions are allow-listed above).
+  if (
+    path.startsWith("/api/integrations/slack/") ||
+    path.startsWith("/api/integrations/discord/") ||
+    path.startsWith("/api/integrations/chat/")
+  ) {
+    return "operator:admin";
+  }
   // Automation integrations (#813): polling + stream reads + non-custodial
   // draft links are read-surface; a streams:read key may use them, and no
   // unauthenticated caller may (previously fell through to operator:admin
@@ -99,16 +128,27 @@ export function requiredScope(method: string, rawPath: string): ApiKeyScope | nu
   // enforcement is on, a streams:read key is the transport gate on top.
   if (path === "/api/payslips") return "streams:read";
   if (path.startsWith("/api/outbox/")) return "outbox:replay";
-  if (path === "/graphql") return "streams:read";
+  if (path === "/graphql" || path === "/graphql/subscribe") return "streams:read";
   if (path === "/streams" || path.startsWith("/streams/")) return "streams:read";
   if (path.startsWith("/address/")) return "streams:read";
   if (path === "/events/stream") return "streams:read";
   // Signed audit export (#803) and audit log search (#869): operator
   // surfaces, explicit so they can never drift into a read scope by accident.
   if (path === "/api/audit/export" || path === "/api/audit/search") return "operator:admin";
+  // Off-ramp status tracking (#772): reads are stream-adjacent data;
+  // registering a tracker or supplying a SEP-10 token is an operator act
+  // (the frontend proxy holds the key, end users never see it). This must
+  // precede the broader operator rule below or tracker reads would
+  // wrongly require operator:admin.
+  if (path === "/api/offramp/trackers" || path.startsWith("/api/offramp/trackers/")) {
+    return method === "GET" ? "streams:read" : "operator:admin";
+  }
   // Off-ramp operator surface (#778): payout evidence, ingestion writes,
   // and audit export. Explicit operator scope, never a read scope.
   if (path === "/api/offramp" || path.startsWith("/api/offramp/")) return "operator:admin";
+  // Status admin (#814): incident/maintenance writes are operator-only on
+  // top of the service's own STATUS_ADMIN_TOKEN check.
+  if (path === "/api/admin/status" || path.startsWith("/api/admin/status/")) return "operator:admin";
   // Data-retention & privacy controls (#807): the PUT rewrites retention
   // config and POST .../run deletes/redacts expired records, so the whole
   // surface is operator-only, explicit for the same reason. (When API-key
@@ -141,16 +181,20 @@ const KNOWN_SEGMENTS: ReadonlySet<string> = new Set([
   "api", "ingest", "stats", "backfill", "cancel", "keys", "usage", "audit", "export", "search", "rotate", "revoke",
   "outbox", "consumers", "status", "flush", "intents", "replay", "retract",
   "traces", "correlate", "wasm", "fallbacks", "plugins", "approve",
-  "subscriptions", "graphql", "schema", "health", "metrics",
+  "subscriptions", "graphql", "schema", "subscribe", "health", "metrics",
   "analytics", "accrual", "addresses", "assets", "forecast", "rebuild",
   "refresh", "views", "statements",
   "anomaly", "detections", "feedback", "incidents", "promotion", "rules",
   "override", "promote",
   "webhooks", "deliveries", "dlq", "retry", "endpoints", "rotate-secret",
   "offramp", "breaks", "records", "reconcile", "ingest",
+  "offramp", "trackers", "token",
   "rotations", "test", "quota", "expire", "sla",
   "privacy", "retention", "run", "report", "policy", "asset-impact",
   "integrations", "poll", "draft-stream", "payslips",
+  "reports", "download",
+  "slack", "discord", "chat", "install", "oauth", "callback", "interactions",
+  "uninstall", "workspaces", "routes",
 ]);
 
 /**
@@ -255,7 +299,8 @@ function sendAuthError(
   // REST clients get the flat { code, error } shape used across the API.
   // Either way the rejection happens before any handler runs, so a quota
   // exhaustion mid-pagination can never leak partial data.
-  if (normalizePath(req.path) === "/graphql") {
+  const graphqlPath = normalizePath(req.path);
+  if (graphqlPath === "/graphql" || graphqlPath === "/graphql/subscribe") {
     res.status(status).json({
       data: null,
       errors: [{ message: error, extensions: { code, ...extra } }],

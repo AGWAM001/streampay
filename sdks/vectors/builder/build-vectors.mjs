@@ -354,6 +354,18 @@ const build = (scenario) => {
   };
 };
 
+/** One lifecycle step: a single-step scenario plus its state transition. */
+const buildStep = (scenario, stateBefore, stateAfter) => {
+  const vector = build(scenario);
+  return {
+    stateBefore,
+    transactionEnvelopeXdr: vector.transactionEnvelopeXdr,
+    resultXdr: vector.resultXdr,
+    eventsXdr: vector.eventsXdr,
+    expected: { stateBefore, ...vector.expected, stateAfter },
+  };
+};
+
 const scenarios = [
   {
     name: "create-stream",
@@ -947,10 +959,99 @@ const pauseResumeScenarios = (() => {
 })();
 scenarios.push(...pauseResumeScenarios);
 
+// Lifecycle sequences (#886): ordered steps over one intent, each step a
+// single-step scenario above (or a revert variant below), stating
+// preconditions and expected state/error per step. Error codes cite
+// contracts/stream-admin/src/lib.rs: execute checks Pending (19), expiry
+// now >= expires_at (21), due now < occurrence_due (20); cancel checks
+// Pending (19), sender (12), expiry (21), window now >= execute_after (22).
+const extraReverts = [
+  scheduleRevert({
+    name: "lifecycle-execute-expired-step",
+    snapshot: "execute_expired_intent_reverts_expired_auth_replay",
+    fn: "execute_scheduled",
+    error: "IntentExpired",
+    provenance: "schedule_test::execute_expired_intent_reverts_expired_auth_replay",
+    args: (f) => ({ intent_id: f.id.u64, keeper: KEEPER }),
+  }),
+  scheduleRevert({
+    name: "lifecycle-cancel-after-execute-step",
+    snapshot: "execute_creates_stream_and_pays_keeper",
+    fn: "cancel_scheduled",
+    error: "IntentNotPending",
+    provenance: "cancel after execute: status Executed is not Pending",
+    args: (f) => ({ sender: f.sender.address, intent_id: f.id.u64 }),
+  }),
+  scheduleRevert({
+    name: "lifecycle-non-owner-cancel-step",
+    snapshot: "cancel_requires_sender",
+    fn: "cancel_scheduled",
+    error: "NotAuthorized",
+    provenance: "schedule_test::cancel_requires_sender: recipient cannot cancel",
+    args: (f) => ({ sender: f.recipient.address, intent_id: f.id.u64 }),
+  }),
+];
+const byName = Object.fromEntries(
+  [...scenarios, ...extraReverts].map((scenario) => [scenario.name, scenario])
+);
+const sequence = (name, provenance, preconditions, steps) => {
+  const built = steps.map(([step, before, after]) => buildStep(byName[step], before, after));
+  return {
+    schema: "streampay-vector/v1",
+    name,
+    specFingerprint: fingerprint,
+    preconditions,
+    steps: built.map(({ expected, ...rest }) => rest),
+    expected: { preconditions, steps: built.map((step) => step.expected) },
+  };
+};
+const sequences = [
+  sequence("lifecycle-schedule-execute",
+    "schedule then execute at/after due and before expiry (due inclusive: now < due reverts, now == due executes)",
+    ["no intent 1", "ledger time reaches execute_after and stays before expires_at"],
+    [["schedule-stream", "none", "Pending"],
+     ["execute-scheduled", "Pending", "Executed"]]),
+  sequence("lifecycle-schedule-cancel-execute-fails",
+    "schedule, cancel before window, then execute must fail IntentNotPending (19)",
+    ["intent 1 Pending", "cancel before execute_after"],
+    [["cancel-scheduled", "Pending", "Cancelled"],
+     ["error-intent-not-pending", "Cancelled", "Cancelled"]]),
+  sequence("lifecycle-execute-before-due",
+    "execute before due fails IntentNotYetExecutable (20), intent stays Pending",
+    ["intent 1 Pending", "ledger time before execute_after"],
+    [["schedule-stream", "none", "Pending"],
+     ["error-intent-not-yet-executable", "Pending", "Pending"]]),
+  sequence("lifecycle-execute-after-expiry",
+    "execute at/after expiry fails IntentExpired (21; expiry inclusive: now >= expires_at reverts)",
+    ["intent 1 Pending", "ledger time at or after expires_at"],
+    [["schedule-stream", "none", "Pending"],
+     ["lifecycle-execute-expired-step", "Pending", "Pending"]]),
+  sequence("lifecycle-double-execute",
+    "second execute of one-shot intent fails IntentNotPending (19)",
+    ["intent 1 Pending", "first execute succeeds in window"],
+    [["execute-scheduled", "Pending", "Executed"],
+     ["error-intent-not-pending", "Executed", "Executed"]]),
+  sequence("lifecycle-cancel-after-execute",
+    "cancel after execute fails IntentNotPending (19)",
+    ["intent 1 executed", "sender calls cancel_scheduled"],
+    [["execute-scheduled", "Pending", "Executed"],
+     ["lifecycle-cancel-after-execute-step", "Executed", "Executed"]]),
+  sequence("lifecycle-non-owner-cancel",
+    "recipient (non-owner) cancel fails NotAuthorized (12); execute is permissionless for any keeper",
+    ["intent 1 Pending", "caller is recipient, not sender"],
+    [["schedule-stream", "none", "Pending"],
+     ["lifecycle-non-owner-cancel-step", "Pending", "Pending"]]),
+];
+
 mkdirSync(vectorsDir, { recursive: true });
 for (const scenario of scenarios) {
   const vector = build(scenario);
   const path = join(vectorsDir, `${scenario.name}.json`);
+  writeFileSync(path, JSON.stringify(vector, null, 2) + "\n");
+  console.log(`wrote ${path}`);
+}
+for (const vector of sequences) {
+  const path = join(vectorsDir, `${vector.name}.json`);
   writeFileSync(path, JSON.stringify(vector, null, 2) + "\n");
   console.log(`wrote ${path}`);
 }

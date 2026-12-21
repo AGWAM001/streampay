@@ -263,3 +263,17 @@ StreamPay is **anchor-agnostic** by design: there is no named anchor partner, no
 ### UI Wiring
 
 `frontend/components/OfframpRecoveryPanel.tsx` is mounted on the stream detail page (`/stream/[id]`) with the real stream id, asset code, available amount, and withdrawn state. It registers the session in `OfframpSessionManager` (idempotent per stream + anchor transaction), records the Stellar payment submission once so retries cannot double-pay, reconciles refunds with tx-hash deduplication, and renders `classifyOfframpFailure` recovery states. Live anchor connection: set `NEXT_PUBLIC_ANCHOR_HOME_DOMAIN` to an anchor home domain and `frontend/lib/anchor-live.ts` discovers `TRANSFER_SERVER_SEP0024` / `ANCHOR_QUOTE_SERVER` from `https://<domain>/.well-known/stellar.toml` (top-level HTTPS endpoints only), polls `GET /transaction?id=` for SEP-24 status (terminal-status stop, stale data fails closed with `AnchorStaleError` instead of being presented as live), and fetches SEP-38 firm quotes via `POST /quote` (expired quotes rejected). SEP-38 `/quote` and SEP-24 `/transaction` normally require a SEP-10 JWT: the user pastes the token from their own anchor session into the panel (memory only, never stored or put in env); a 401 surfaces as an error, never simulated data. With no anchor configured, both panels show labelled user-entered fallback only. A wallet-signed SEP-10 challenge flow and a named live anchor partner remain operator choices, not code defaults.
+## 7. Not the Same as Path-Payment Claim Routing (#799)
+
+Converting withdrawn funds into a *different on-chain asset* is a separate
+feature from off-ramping to fiat: see
+[Path-payment claim routing](PATH_PAYMENT_CLAIM_ROUTING.md). In short, a
+path payment swaps through the Stellar DEX into an asset the recipient
+chooses, in one user-signed atomic transaction with a recipient-set
+minimum-received / maximum-sent bound — no anchor, no KYC, no custody, and
+failure leaves the funds in the source asset. An anchor off-ramp (this
+recipe) is the regulated fiat exit: SEP-10 authentication, SEP-24/SEP-6
+interactive KYC, and banking-rail settlement. The two compose — a recipient
+may convert on the DEX first and then off-ramp the resulting asset, or
+off-ramp the streamed asset directly — but neither substitutes for the
+other, and neither modifies the StreamPay contracts.

@@ -98,6 +98,8 @@ class ReadOnlyConformanceTest(unittest.TestCase):
         functions = {function["name"]: function for function in SPEC["functions"] if not function["mutating"]}
         checked = 0
         for vector in load_vectors():
+            if "steps" in vector:
+                continue
             expected = vector["expected"]
             function = functions.get(expected["transaction"]["function"])
             if function is None or "ok" not in expected["result"]:
@@ -120,6 +122,8 @@ class ReadOnlyConformanceTest(unittest.TestCase):
     def test_all_error_vectors_use_the_canonical_enum(self) -> None:
         checked = 0
         for vector in load_vectors():
+            if "steps" in vector:
+                continue
             expected = vector["expected"]["result"]
             if "error" not in expected:
                 continue
@@ -134,9 +138,12 @@ class ReadOnlyConformanceTest(unittest.TestCase):
     def test_every_event_matches_canonical_json(self) -> None:
         checked = 0
         for vector in load_vectors():
-            for index, encoded in enumerate(vector["eventsXdr"]):
+            steps = vector.get("steps") or [vector]
+            expected_steps = vector["expected"].get("steps") or [vector["expected"]]
+            for step, expected_step in zip(steps, expected_steps):
+             for index, encoded in enumerate(step["eventsXdr"]):
                 with self.subTest(vector=vector["name"], event=index):
-                    expected = vector["expected"]["events"][index]
+                    expected = expected_step["events"][index]
                     event = decode_stream_pay_event(encoded, expected["contract"])
                     self.assertIsNotNone(event)
                     self.assertEqual(event.to_dict(), expected)

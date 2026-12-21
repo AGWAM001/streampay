@@ -9,6 +9,7 @@ import { createApp } from "../index.js";
 import { OutboxStore } from "../outbox/store.js";
 import { StreamStore } from "../store.js";
 import type { DecodedEvent, EventValue } from "../types.js";
+import { cohortStart, exactMedianBigInt } from "./fold.js";
 import { AnalyticsMetrics } from "./metrics.js";
 import { AnalyticsRefresher } from "./refresh.js";
 import { AnalyticsStore } from "./store.js";
@@ -1016,7 +1017,7 @@ test("analytics HTTP surface serializes amounts and enforces freshness", async (
   assert.equal((await request("/api/analytics/refresh", { method: "POST" })).status, 200);
   const views = await request("/api/analytics/views");
   assert.equal(views.status, 200);
-  assert.equal((views.json["views"] as unknown[]).length, 4);
+  assert.equal((views.json["views"] as unknown[]).length, VIEW_NAMES.length);
 
   const assets = await request(`/api/analytics/assets?token=${token}`);
   assert.equal(assets.status, 200);
@@ -1061,6 +1062,269 @@ test("analytics HTTP surface serializes amounts and enforces freshness", async (
   assert.equal(stale.status, 503);
   assert.equal(stale.json["code"], "stale_view");
   assert.equal((await request("/api/analytics/assets?min_ledger=nope")).status, 400);
+
+  // Cohort endpoints apply the same auth, freshness gates and suppression.
+  assert.equal((await request("/api/analytics/cohorts/retention", undefined, false)).status, 401);
+  const retention = await request(`/api/analytics/cohorts/retention?granularity=week&token=${token}`);
+  assert.equal(retention.status, 200);
+  const retentionData = retention.json["data"] as Record<string, unknown>;
+  assert.equal(retentionData["schema_version"], "streampay.cohort-export/v1");
+  const retentionRows = retentionData["rows"] as Array<Record<string, unknown>>;
+  assert.ok(retentionRows.length > 0);
+  assert.equal(retentionRows[0]?.["suppressed"], true);
+  assert.equal(retentionRows[0]?.["active_count"], null);
+  const funnel = await request(`/api/analytics/cohorts/funnel?granularity=week&format=json&token=${token}`);
+  assert.equal(funnel.status, 200);
+  assert.equal((funnel.json["data"] as Record<string, unknown>)["schema_version"], "streampay.cohort-export/v1");
+  const retentionCsv = await request(`/api/analytics/cohorts/retention?granularity=month&format=csv&token=${token}`);
+  assert.equal(retentionCsv.status, 200);
+  assert.ok(retentionCsv.text.startsWith("schema_version,granularity,kind,token,cohort_start_ms,period_index,cohort_size,active_count,claiming_count,active_rate,claiming_rate,partial_period,suppressed\n"));
+  const funnelCsv = await request(`/api/analytics/cohorts/funnel?format=csv&token=${token}`);
+  assert.equal(funnelCsv.status, 200);
+  assert.ok(funnelCsv.text.startsWith("schema_version,granularity,token,cohort_start_ms,cohort_size,streams_created,streams_first_claimed,streams_completed,streams_cancelled,streams_expired,streams_active,conversion_created_to_first_claim,conversion_first_claim_to_completed,completion_rate,cancellation_rate,median_time_to_first_claim_ms,partial_period,suppressed\n"));
+  assert.equal((await request("/api/analytics/cohorts/retention?granularity=day")).status, 400);
+  assert.equal((await request("/api/analytics/cohorts/retention?periods=0")).status, 400);
+  assert.equal((await request("/api/analytics/cohorts/retention?kind=payer")).status, 400);
+  assert.equal((await request("/api/analytics/cohorts/funnel?format=xml")).status, 400);
+  const staleCohort = await request("/api/analytics/cohorts/retention?max_lag_events=0&wait_ms=0");
+  assert.equal(staleCohort.status, 503);
+  assert.equal(staleCohort.json["code"], "stale_view");
+});
+
+const DAY_SEC = 86_400;
+
+function timedEvent(
+  id: string,
+  name: string,
+  ledger: number,
+  atSec: number,
+  data: Record<string, EventValue>,
+  streamId: string | null = "1"
+): DecodedEvent {
+  return { ...event(id, name, ledger, data, streamId), ledgerClosedAt: new Date(atSec * 1000).toISOString() };
+}
+
+function cohortFixture(): DecodedEvent[] {
+  const senderA = "GsenderA";
+  const senderB = "GsenderB";
+  const recipient1 = "Grecipient1";
+  const recipient2 = "Grecipient2";
+  return [
+    timedEvent("coh-create-1", "stream_created", 10, BASE_SEC, {
+      sender: senderA, recipient: recipient1, token: TOKEN, deposit: 100n,
+      start_time: BigInt(BASE_SEC), end_time: BigInt(BASE_SEC + 100 * DAY_SEC), cancelable: true,
+    }, "1"),
+    timedEvent("coh-create-2", "stream_created", 11, BASE_SEC + 60, {
+      sender: senderA, recipient: recipient2, token: TOKEN, deposit: 200n,
+      start_time: BigInt(BASE_SEC), end_time: BigInt(BASE_SEC + 100 * DAY_SEC), cancelable: true,
+    }, "2"),
+    timedEvent("coh-withdraw-1", "withdrawn", 12, BASE_SEC + 7 * DAY_SEC, {
+      recipient: recipient1, amount: 40n, withdrawn_total: 40n,
+    }, "1"),
+    timedEvent("coh-cancel-2", "stream_cancelled", 13, BASE_SEC + 7 * DAY_SEC + 3600, {
+      sender_amount: 100n, recipient_amount: 100n,
+    }, "2"),
+    timedEvent("coh-create-3", "stream_created", 14, BASE_SEC + 7 * DAY_SEC + 7200, {
+      sender: senderB, recipient: recipient2, token: TOKEN, deposit: 50n,
+      start_time: BigInt(BASE_SEC + 7 * DAY_SEC), end_time: BigInt(BASE_SEC + 20 * DAY_SEC), cancelable: true,
+    }, "3"),
+    timedEvent("coh-withdraw-2", "withdrawn", 15, BASE_SEC + 14 * DAY_SEC, {
+      recipient: recipient1, amount: 60n, withdrawn_total: 100n,
+    }, "1"),
+    timedEvent("coh-unknown", "future_event", 16, BASE_SEC + 28 * DAY_SEC, { amount: 999n }, null),
+    timedEvent("coh-batch", "streams_created", 17, BASE_SEC + 28 * DAY_SEC, { count: 1n }, null),
+  ];
+}
+
+function cohortSnapshot(store: StreamStore): Record<string, Record<string, unknown>[]> {
+  return {
+    members: rows(store, "analytics_cohort_members", "kind, entity_id, token, first_activity_ms, first_seq", "kind, entity_id, token"),
+    streams: rows(
+      store,
+      "analytics_cohort_streams",
+      "stream_id, token, sender, recipient, created_ms, created_seq, first_claim_ms, first_claim_delay_ms, deposit, end_ms, outcome, terminal_ms, last_activity_ms",
+      "stream_id",
+    ),
+    activity: rows(
+      store,
+      "analytics_cohort_activity",
+      "granularity, kind, token, entity_id, cohort_start_ms, period_index, active, claiming",
+      "granularity, kind, token, entity_id, period_index",
+    ),
+    retention: rows(
+      store,
+      "analytics_cohort_retention",
+      "granularity, kind, token, cohort_start_ms, period_index, active_count, claiming_count",
+      "granularity, kind, token, cohort_start_ms, period_index",
+    ),
+  };
+}
+
+test("cohort assignment, retention, funnel, censoring and exact median follow definitions", (t) => {
+  const store = new StreamStore(":memory:", { analytics: { config: { cohortMinSize: 1 } } });
+  t.after(() => store.close());
+  store.ingestPage(cohortFixture(), "17", 17);
+  drain(store.analytics);
+  assert.equal(store.analytics.stats().events_skipped_unknown, 1);
+  assert.equal(store.analytics.stats().events_counted_only, 1);
+
+  const week0 = cohortStart(BASE_MS, "week");
+  const week1 = cohortStart((BASE_SEC + 7 * DAY_SEC) * 1000, "week");
+  const month0 = cohortStart(BASE_MS, "month");
+  assert.equal(week0, BASE_MS);
+  assert.equal(month0, BASE_MS);
+
+  const retention = store.analytics.readCohortRetention({ granularity: "week", token: TOKEN, kind: "recipient", periods: 6 });
+  assert.equal(retention.cohorts, 1);
+  const recipientRows = retention.rows.filter((row) => row.kind === "recipient");
+  // R2 has streams from two senders but is counted once, in its Jan 1 cohort.
+  assert.ok(recipientRows.every((row) => row.cohort_start_ms === week0));
+  assert.equal(recipientRows[0]?.cohort_size, 2);
+  const byPeriod = (index: number) => recipientRows.find((row) => row.period_index === index)!;
+  assert.equal(byPeriod(0).active_count, 2);
+  assert.equal(byPeriod(0).claiming_count, 0);
+  assert.equal(byPeriod(0).partial_period, false);
+  assert.equal(byPeriod(1).active_count, 2);
+  assert.equal(byPeriod(1).claiming_count, 2);
+  assert.equal(byPeriod(1).active_rate, "1.000000");
+  assert.equal(byPeriod(2).active_count, 1);
+  assert.equal(byPeriod(2).claiming_count, 1);
+  assert.equal(byPeriod(2).claiming_rate, "0.500000");
+  assert.equal(byPeriod(3).active_count, 0);
+  assert.equal(byPeriod(3).active_rate, "0.000000");
+  // Period 4 (Jan 29 - Feb 5) is still open at the watermark: censored, not 0%.
+  assert.equal(byPeriod(4).partial_period, true);
+  assert.equal(byPeriod(4).active_count, null);
+  assert.equal(byPeriod(4).claiming_count, null);
+  assert.equal(byPeriod(4).active_rate, null);
+
+  const senders = store.analytics.readCohortRetention({ granularity: "week", token: TOKEN, kind: "sender", periods: 2 });
+  assert.equal(senders.cohorts, 2);
+  assert.equal(senders.rows.find((row) => row.cohort_start_ms === week0 && row.period_index === 0)?.cohort_size, 1);
+  assert.equal(senders.rows.find((row) => row.cohort_start_ms === week1 && row.period_index === 0)?.cohort_size, 1);
+
+  const funnelWeek = store.analytics.readCohortFunnel({ granularity: "week", token: TOKEN });
+  const coh0 = funnelWeek.rows.find((row) => row.cohort_start_ms === week0);
+  assert.ok(coh0);
+  assert.equal(coh0.streams_created, 2);
+  assert.equal(coh0.streams_first_claimed, 1);
+  assert.equal(coh0.streams_completed, 1);
+  assert.equal(coh0.streams_cancelled, 1);
+  assert.equal(coh0.streams_expired, 0);
+  assert.equal(coh0.streams_active, 0);
+  assert.equal(coh0.conversion_created_to_first_claim, "0.500000");
+  assert.equal(coh0.conversion_first_claim_to_completed, "1.000000");
+  assert.equal(coh0.completion_rate, "0.500000");
+  assert.equal(coh0.cancellation_rate, "0.500000");
+  assert.equal(coh0.median_time_to_first_claim_ms, String(7 * DAY_SEC * 1000));
+  assert.equal(coh0.partial_period, false);
+  const coh1 = funnelWeek.rows.find((row) => row.cohort_start_ms === week1);
+  assert.ok(coh1);
+  assert.equal(coh1.streams_created, 1);
+  assert.equal(coh1.streams_expired, 1);
+  assert.equal(coh1.completion_rate, "0.000000");
+  assert.equal(coh1.median_time_to_first_claim_ms, null);
+
+  const funnelMonth = store.analytics.readCohortFunnel({ granularity: "month", token: TOKEN });
+  assert.equal(funnelMonth.rows.length, 1);
+  const monthRow = funnelMonth.rows[0]!;
+  assert.equal(monthRow.cohort_start_ms, month0);
+  assert.equal(monthRow.streams_created, 3);
+  assert.equal(monthRow.streams_completed, 1);
+  assert.equal(monthRow.streams_cancelled, 1);
+  assert.equal(monthRow.streams_expired, 1);
+  assert.equal(monthRow.completion_rate, "0.333333");
+  assert.equal(monthRow.partial_period, true);
+});
+
+test("cohort incremental refresh equals rebuild after replayed journal pages", (t) => {
+  const store = new StreamStore(":memory:", {
+    analytics: { config: { batchSize: 1, cohortMinSize: 1 } },
+  });
+  t.after(() => store.close());
+  store.ingestPage(cohortFixture(), "17", 17);
+  drain(store.analytics);
+  const incremental = cohortSnapshot(store);
+  assert.ok(incremental.retention.length > 0);
+  store.analytics.rebuild("cohort parity check");
+  assert.deepEqual(cohortSnapshot(store), incremental);
+});
+
+test("retracting a cohort-defining first event recomputes membership on rebuild", (t) => {
+  const store = new StreamStore(":memory:", { analytics: { config: { cohortMinSize: 1 } } });
+  t.after(() => store.close());
+  const sender = "GsenderX";
+  const recipient = "GrecipientX";
+  store.ingest(timedEvent("reorg-first", "stream_created", 10, BASE_SEC + 8 * DAY_SEC, {
+    sender, recipient, token: TOKEN, deposit: 100n,
+    start_time: BigInt(BASE_SEC + 8 * DAY_SEC), end_time: BigInt(BASE_SEC + 20 * DAY_SEC), cancelable: true,
+  }, "1"));
+  drain(store.analytics);
+  const firstCohort = cohortStart((BASE_SEC + 8 * DAY_SEC) * 1000, "week");
+  const before = store.analytics.readCohortRetention({ granularity: "week", token: TOKEN, kind: "recipient", periods: 1 });
+  assert.equal(before.rows[0]?.cohort_start_ms, firstCohort);
+
+  store.outbox.retractAfterLedger(5, "reorg removed first activity");
+  store.ingest(timedEvent("reorg-second", "stream_created", 20, BASE_SEC + 22 * DAY_SEC, {
+    sender, recipient, token: TOKEN, deposit: 100n,
+    start_time: BigInt(BASE_SEC + 22 * DAY_SEC), end_time: BigInt(BASE_SEC + 30 * DAY_SEC), cancelable: true,
+  }, "2"));
+  drain(store.analytics);
+  const secondCohort = cohortStart((BASE_SEC + 22 * DAY_SEC) * 1000, "week");
+  const after = store.analytics.readCohortRetention({ granularity: "week", token: TOKEN, kind: "recipient", periods: 1 });
+  assert.equal(after.cohorts, 1);
+  assert.equal(after.rows[0]?.cohort_start_ms, secondCohort);
+  const member = rows(store, "analytics_cohort_members", "entity_id, first_activity_ms", "entity_id")
+    .find((row) => row.entity_id === recipient);
+  assert.equal(member?.first_activity_ms, (BASE_SEC + 22 * DAY_SEC) * 1000);
+});
+
+test("small cohorts are suppressed for retention and funnel exports", (t) => {
+  const store = new StreamStore(":memory:", { analytics: { config: { cohortMinSize: 2 } } });
+  t.after(() => store.close());
+  const make = (id: string, streamId: string, ledger: number, sender: string, recipient: string, atSec: number) =>
+    timedEvent(id, "stream_created", ledger, atSec, {
+      sender, recipient, token: TOKEN, deposit: 100n,
+      start_time: BigInt(Math.floor(atSec)), end_time: BigInt(Math.floor(atSec) + DAY_SEC), cancelable: true,
+    }, streamId);
+  store.ingestPage([
+    make("sup-1", "1", 10, "Gs1", "Gr1", BASE_SEC),
+    make("sup-2", "2", 11, "Gs2", "Gr2", BASE_SEC + 60),
+    make("sup-3", "3", 12, "Gs3", "Gr3", BASE_SEC + 7 * DAY_SEC),
+  ], "12", 12);
+  drain(store.analytics);
+
+  const retention = store.analytics.readCohortRetention({ granularity: "week", token: TOKEN, periods: 2 });
+  const week0 = cohortStart(BASE_MS, "week");
+  const week1 = cohortStart((BASE_SEC + 7 * DAY_SEC) * 1000, "week");
+  const big = retention.rows.filter((row) => row.cohort_start_ms === week0 && row.kind === "recipient");
+  assert.equal(big[0]?.suppressed, false);
+  assert.equal(big[0]?.cohort_size, 2);
+  assert.equal(big[0]?.active_count, 2);
+  const small = retention.rows.filter((row) => row.cohort_start_ms === week1 && row.kind === "recipient");
+  assert.equal(small[0]?.suppressed, true);
+  assert.equal(small[0]?.cohort_size, null);
+  assert.equal(small[0]?.active_count, null);
+  assert.equal(small[0]?.active_rate, null);
+
+  const funnel = store.analytics.readCohortFunnel({ granularity: "week", token: TOKEN });
+  const bigFunnel = funnel.rows.find((row) => row.cohort_start_ms === week0)!;
+  assert.equal(bigFunnel.suppressed, false);
+  assert.equal(bigFunnel.streams_created, 2);
+  const smallFunnel = funnel.rows.find((row) => row.cohort_start_ms === week1)!;
+  assert.equal(smallFunnel.suppressed, true);
+  assert.equal(smallFunnel.streams_created, null);
+  assert.equal(smallFunnel.median_time_to_first_claim_ms, null);
+  assert.equal(smallFunnel.completion_rate, null);
+});
+
+test("exact median over bigint values never loses precision", () => {
+  assert.equal(exactMedianBigInt([]), null);
+  assert.equal(exactMedianBigInt([9_007_199_254_740_993n]), "9007199254740993");
+  assert.equal(exactMedianBigInt([9_007_199_254_740_995n, 9_007_199_254_740_993n]), "9007199254740994");
+  assert.equal(exactMedianBigInt([9_007_199_254_740_994n, 9_007_199_254_740_993n]), "9007199254740993.5");
+  assert.equal(exactMedianBigInt([3n, 1n, 2n]), "2");
+  assert.equal(exactMedianBigInt([2n, 1n]), "1.5");
 });
 
 test("per-asset aggregates match hand-computed fixture totals per window", (t) => {

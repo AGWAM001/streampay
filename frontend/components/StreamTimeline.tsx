@@ -15,9 +15,10 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
+import { EMPTY_STREAM_HISTORY_FILTERS, filterStreamHistory, streamHistoryCsv, type StreamHistoryFilters } from "@/lib/stream-history-export";
 
 import { useLocale } from "@/lib/i18n/provider";
-import { explorerTxUrl } from "@/lib/network";
+import { APP_NETWORK_LABEL, explorerTxUrl } from "@/lib/network";
 import {
   assessTimelineFreshness,
   buildFallbackTimeline,
@@ -33,6 +34,8 @@ const PAGE_SIZE = 50;
 
 export interface StreamTimelineProps {
   stream: StreamView;
+  /** Connected wallet address; absent/other addresses are direction-neutral. */
+  walletAddress?: string | null;
   /** Asset decimals for amount formatting. */
   decimals?: number;
   /** Injectable fetcher for tests; defaults to the history proxy route. */
@@ -89,15 +92,73 @@ async function defaultFetchHistory(streamId: string): Promise<HistoryPage> {
 
 export default function StreamTimeline({
   stream,
-  decimals = 7,
+  walletAddress = null,
+  decimals,
   fetchHistory = defaultFetchHistory,
   tipLedger = null,
 }: StreamTimelineProps) {
   const { t, formatToken } = useLocale();
+  const displayDecimals = decimals ?? 7;
   const [entries, setEntries] = useState<TimelineEntry[] | null>(null);
   const [freshness, setFreshness] = useState<TimelineFreshness | null>(null);
   const [truncated, setTruncated] = useState(false);
   const [page, setPage] = useState(0);
+  const [filters, setFilters] = useState<StreamHistoryFilters>({ ...EMPTY_STREAM_HISTORY_FILTERS, streamId: stream.id });
+  const [filtersReady, setFiltersReady] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    setFilters({
+      type: params.get("type") ?? "",
+      from: params.get("from") ?? "",
+      to: params.get("to") ?? "",
+      streamId: params.get("stream_id") ?? stream.id,
+      counterparty: params.get("counterparty") ?? "",
+      asset: params.get("asset") ?? "",
+      direction: (["all", "sent", "received", "neither"].includes(params.get("direction") ?? "")
+        ? params.get("direction") : "all") as StreamHistoryFilters["direction"],
+    });
+    setFiltersReady(true);
+  }, [stream.id]);
+
+  useEffect(() => {
+    if (!filtersReady) return;
+    const url = new URL(window.location.href);
+    const values: Record<string, string> = {
+      type: filters.type, from: filters.from, to: filters.to,
+      stream_id: filters.streamId, counterparty: filters.counterparty,
+      asset: filters.asset, direction: filters.direction === "all" ? "" : filters.direction,
+    };
+    for (const [key, value] of Object.entries(values)) {
+      if (value) url.searchParams.set(key, value);
+      else url.searchParams.delete(key);
+    }
+    window.history.replaceState({}, "", url.toString());
+  }, [filters, filtersReady]);
+
+  const filteredEntries = useMemo(
+    () => filterStreamHistory(entries ?? [], stream, filters, walletAddress),
+    [entries, stream, filters, walletAddress]
+  );
+
+  const updateFilter = (key: keyof StreamHistoryFilters, value: string) => {
+    setPage(0);
+    setFilters((current) => ({ ...current, [key]: value }));
+  };
+
+  const downloadCsv = () => {
+    const csv = streamHistoryCsv(filteredEntries, stream, decimals ?? null, truncated || entries?.some((entry) => entry.kind === "snapshot") === true, walletAddress);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const network = APP_NETWORK_LABEL;
+    const from = filters.from || "all";
+    const to = filters.to || "all";
+    link.href = url;
+    link.download = `stream-history-${network}-${stream.sender.slice(0, 8)}-${from}-${to}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   useEffect(() => {
     let active = true;
@@ -145,8 +206,8 @@ export default function StreamTimeline({
   }, [stream.id, fetchHistory, tipLedger]);
 
   const paged = useMemo(
-    () => paginateTimeline(entries ?? [], page, PAGE_SIZE),
-    [entries, page]
+    () => paginateTimeline(filteredEntries, page, PAGE_SIZE),
+    [filteredEntries, page]
   );
 
   return (
@@ -172,8 +233,43 @@ export default function StreamTimeline({
           {t("timeline.unavailable")}
         </p>
       )}
-      {entries !== null && entries.length === 0 && (
-        <p className="muted">{t("timeline.empty")}</p>
+      <fieldset className="stream-history-filters" aria-label={t("timeline.filters.aria")}>
+        <legend>{t("timeline.filters.legend")}</legend>
+        <label>{t("timeline.filters.eventType")}
+          <select value={filters.type} onChange={(event) => updateFilter("type", event.target.value)}>
+            <option value="">{t("timeline.filters.allTypes")}</option>
+            {[...new Set((entries ?? []).map((entry) => entry.rawType))].sort().map((type) => <option key={type} value={type}>{type}</option>)}
+          </select>
+        </label>
+        <label>{t("timeline.filters.from")}
+          <input type="date" value={filters.from} onChange={(event) => updateFilter("from", event.target.value)} />
+        </label>
+        <label>{t("timeline.filters.to")}
+          <input type="date" value={filters.to} onChange={(event) => updateFilter("to", event.target.value)} />
+        </label>
+        <label>{t("timeline.filters.streamId")}
+          <input inputMode="numeric" value={filters.streamId} onChange={(event) => updateFilter("streamId", event.target.value)} />
+        </label>
+        <label>{t("timeline.filters.counterparty")}
+          <input value={filters.counterparty} onChange={(event) => updateFilter("counterparty", event.target.value)} placeholder={t("timeline.filters.searchAddress")} />
+        </label>
+        <label>{t("timeline.filters.asset")}
+          <input value={filters.asset} onChange={(event) => updateFilter("asset", event.target.value)} placeholder={stream.token} />
+        </label>
+        <label>{t("timeline.filters.direction")}
+          <select value={filters.direction} onChange={(event) => updateFilter("direction", event.target.value)}>
+            <option value="all">{t("timeline.filters.allDirections")}</option>
+            <option value="sent">{t("timeline.filters.sent")}</option>
+            <option value="received">{t("timeline.filters.received")}</option>
+            <option value="neither">{t("timeline.filters.neither")}</option>
+          </select>
+        </label>
+        <button type="button" onClick={() => { setPage(0); setFilters({ ...EMPTY_STREAM_HISTORY_FILTERS, streamId: stream.id }); }}>{t("timeline.filters.clear")}</button>
+        <button type="button" onClick={downloadCsv} disabled={entries === null}>{t("timeline.filters.export")} ({filteredEntries.length}{")"}</button>
+        <p className="muted">{t("timeline.filters.help")}</p>
+      </fieldset>
+      {entries !== null && filteredEntries.length === 0 && (
+        <p className="muted" role="status">{t("timeline.filters.noMatches")}</p>
       )}
       <ol>
         {paged.items.map((entry) => (
@@ -181,7 +277,7 @@ export default function StreamTimeline({
             {entry.segmentBefore && entry.segmentBefore.activeSeconds > 0n && (
               <p className="muted">
                 {t("timeline.segment", {
-                  amount: formatToken(entry.segmentBefore.accruedDelta, decimals),
+                  amount: formatToken(entry.segmentBefore.accruedDelta, displayDecimals),
                   seconds: Number(entry.segmentBefore.activeSeconds),
                 })}
               </p>
@@ -193,7 +289,7 @@ export default function StreamTimeline({
                   : t("timeline.kind", { kind: entry.kind })}
               </strong>
               {entry.amount !== null &&
-                ` — ${formatToken(entry.amount, decimals)}`}
+                ` — ${formatToken(entry.amount, displayDecimals)}`}
               {entry.actor && <span className="mono"> {entry.actor}</span>}
             </p>
             <p className="muted">
@@ -221,24 +317,24 @@ export default function StreamTimeline({
                   // cannot be derived from deposit alone (paused or
                   // rate-changed streams), so they are unknown, not guessed.
                   t("timeline.snapshotTotals", {
-                    deposit: formatToken(entry.totalsAfter.deposit, decimals),
+                    deposit: formatToken(entry.totalsAfter.deposit, displayDecimals),
                     withdrawn: formatToken(
                       entry.totalsAfter.withdrawn,
-                      decimals
+                      displayDecimals
                     ),
                   })
                 : t("timeline.totals", {
                     withdrawn: formatToken(
                       entry.totalsAfter.withdrawn,
-                      decimals
+                      displayDecimals
                     ),
                     claimable: formatToken(
                       entry.totalsAfter.claimable,
-                      decimals
+                      displayDecimals
                     ),
                     refundable: formatToken(
                       entry.totalsAfter.refundable,
-                      decimals
+                      displayDecimals
                     ),
                   })}
             </p>

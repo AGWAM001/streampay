@@ -133,7 +133,12 @@ if (isMain) {
   for (const dir of targets) {
     for (const file of walkTsxFiles(dir)) {
       const src = readFileSync(file, "utf8");
-      allViolations.push(...scanSourceForHardcodedStrings(path.relative(ROOT, file), src));
+      allViolations.push(
+        ...scanSourceForHardcodedStrings(
+          path.relative(ROOT, file).replace(/\\/g, "/"),
+          src
+        )
+      );
     }
   }
 

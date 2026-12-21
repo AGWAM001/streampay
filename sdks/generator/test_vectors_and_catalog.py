@@ -72,7 +72,17 @@ class ConformanceVectorTest(unittest.TestCase):
 
     def test_vectors_only_use_declared_operations_and_events(self) -> None:
         for name, vector in self.vectors.items():
-            expected = vector["expected"]
+            steps = vector.get("steps")
+            if steps is not None:
+                with self.subTest(vector=name):
+                    self.assertEqual(len(steps), len(vector["expected"]["steps"]))
+                    self.assertTrue(vector["preconditions"])
+                for index, step in enumerate(steps):
+                    self._check_step(name, step, vector["expected"]["steps"][index])
+                continue
+            self._check_step(name, vector, vector["expected"])
+
+    def _check_step(self, name, vector, expected) -> None:
             with self.subTest(vector=name):
                 function = self.functions.get(expected["transaction"]["function"])
                 self.assertIsNotNone(function, "vector calls an operation outside the spec")

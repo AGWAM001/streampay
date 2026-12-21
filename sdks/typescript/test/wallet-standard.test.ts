@@ -26,11 +26,16 @@ test("mock wallet signs every shared conformance vector without exposing its key
 
   for (const file of vectorFiles) {
     const vector = JSON.parse(readFileSync(join(vectorsDir, file), "utf8")) as VectorFile;
-    const signed = await selection.adapter.signTransaction(vector.transactionEnvelopeXdr, {
-      networkPassphrase: Networks.TESTNET,
-    });
-    const tx = TransactionBuilder.fromXDR(signed.signedTxXdr, Networks.TESTNET);
-    assert.ok(tx.signatures.length > 0, `${file} was not signed`);
+    const envelopes = vector.steps?.map((step) => step.transactionEnvelopeXdr) ?? [
+      vector.transactionEnvelopeXdr,
+    ];
+    for (const envelope of envelopes) {
+      const signed = await selection.adapter.signTransaction(envelope, {
+        networkPassphrase: Networks.TESTNET,
+      });
+      const tx = TransactionBuilder.fromXDR(signed.signedTxXdr, Networks.TESTNET);
+      assert.ok(tx.signatures.length > 0, `${file} was not signed`);
+    }
   }
 });
 

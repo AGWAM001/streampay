@@ -24,9 +24,23 @@ import {
   type AnchorLimits,
 } from "@/lib/offramp/amount";
 import CashOutAmountStep from "@/components/offramp/CashOutAmountStep";
+import {
+  APP_NETWORK_LABEL,
+  PUBLIC_PASSPHRASE,
+  TESTNET_PASSPHRASE,
+} from "@/lib/network";
 import type { AssetMeta } from "@/lib/stellar";
+import PathPaymentClaimPanel from "./PathPaymentClaimPanel";
 import StreamTimeline from "./StreamTimeline";
 import AssetMetaCard from "./AssetMetaCard";
+import ContractorInvoiceMatcher from "./ContractorInvoiceMatcher";
+import { ConnectedTrustlineAssistant } from "./TrustlineAssistant";
+import PublicStreamShareActions from "./PublicStreamShareActions";
+import {
+  BULK_REASON_LABELS,
+  loadBulkActionRecords,
+  streamActionHistory,
+} from "@/lib/payroll/bulk-action";
 
 function fmtUnits(value: bigint, meta?: AssetMeta | null): string {
   return meta ? `${formatAmount(value, meta.decimals)} ${meta.code}` : value.toString();
@@ -56,6 +70,7 @@ export default function StreamDetailClient({
   const [stream, setStream] = useState<StreamView>(initialStream);
   const [live, setLive] = useState<LiveAccrualState>(INITIAL_STATE);
   const [assetMeta, setAssetMeta] = useState<AssetMeta | null>(null);
+  const [sourceIsNativeXlm, setSourceIsNativeXlm] = useState(false);
   const [amount, setAmount] = useState("");
   const [status, setStatus] = useState("");
   const [actionError, setActionError] = useState("");
@@ -66,7 +81,8 @@ export default function StreamDetailClient({
   const { address, signTransaction } = useWallet();
   useEffect(() => {
     let active = true;
-    import("@/lib/stellar").then(({ fetchAssetMeta }) => {
+    import("@/lib/stellar").then(({ fetchAssetMeta, isNativeXlm }) => {
+      if (active) setSourceIsNativeXlm(isNativeXlm(stream.token));
       fetchAssetMeta(stream.token).then((meta) => {
         if (active) setAssetMeta(meta);
       });
@@ -413,6 +429,14 @@ export default function StreamDetailClient({
       />
 
       {isRecipient && isStreaming && (
+        <ConnectedTrustlineAssistant
+          token={stream.token}
+          actionLabel="claim"
+          expectedStroops={available}
+        />
+      )}
+
+      {isRecipient && isStreaming && (
         <section className="card" aria-labelledby={withdrawHeadingId}>
           <h2 id={withdrawHeadingId}>Withdraw accrued funds</h2>
           <CashOutAmountStep
@@ -447,6 +471,18 @@ export default function StreamDetailClient({
             </span>
           </div>
         </section>
+      )}
+
+      {isRecipient && address && (
+        <PathPaymentClaimPanel
+          address={address}
+          signTransaction={signTransaction}
+          networkPassphrase={
+            APP_NETWORK_LABEL === "public" ? PUBLIC_PASSPHRASE : TESTNET_PASSPHRASE
+          }
+          sourceHint={{ code: assetMeta?.code, native: sourceIsNativeXlm }}
+          suggestedAmountStroops={available}
+        />
       )}
 
       {(isSender || (isRecipient && stream.cancelable)) && isStreaming && (
@@ -502,7 +538,12 @@ export default function StreamDetailClient({
         )}
       </section>
 
-      <StreamTimeline stream={stream} decimals={assetMeta?.decimals ?? 7} />
+      <StreamTimeline stream={stream} walletAddress={address} decimals={assetMeta?.decimals ?? 7} />
+      <ContractorInvoiceMatcher stream={stream} decimals={assetMeta?.decimals ?? 7} assetCode={assetMeta?.code ?? "asset units"} />
+
+      <section className="card">
+        <PublicStreamShareActions streamId={stream.id} />
+      </section>
 
       <p>
         <Link href="/">← All streams</Link>

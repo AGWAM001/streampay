@@ -20,11 +20,18 @@
  */
 
 import {
+  COHORT_GRANULARITIES,
+  COHORT_WEEK_MS,
   COUNTED_ONLY_EVENTS,
   RATE_SCALE,
   type AccrualBucketRow,
   type AddressTotalsRow,
   type AssetTotalsRow,
+  type CohortActivityRow,
+  type CohortGranularity,
+  type CohortKind,
+  type CohortMemberState,
+  type CohortStreamState,
   type JournalEvent,
   type RateEventRow,
   type RateLadderRow,
@@ -34,6 +41,18 @@ import {
   type TemplateCancelDurationRow,
   type TemplateTotalsRow,
 } from "./types.js";
+
+export const cohortMemberKey = (kind: "sender" | "recipient", entityId: string, token: string): string =>
+  `${kind}|${entityId}|${token}`;
+export const cohortActivityKey = (
+  granularity: CohortGranularity,
+  kind: CohortKind,
+  token: string,
+  entityId: string,
+  cohortStartMs: number,
+  periodIndex: number
+): string => `${granularity}|${kind}|${token}|${entityId}|${cohortStartMs}|${periodIndex}`;
+export const cohortStreamKey = (streamId: string): string => streamId;
 
 /** Aggregated deltas for one batch, keyed exactly like the view rows. */
 export interface FoldDeltas {
@@ -54,6 +73,13 @@ export interface FoldDeltas {
   dimTouched: Set<string>;
   /** Streams that stopped accruing: their dimension row is no longer needed. */
   dimClosed: Set<string>;
+  /** First-activity members and streams, loaded from the materialized tables or created by this fold. */
+  cohortMembers: Map<string, CohortMemberState>;
+  cohortStreams: Map<string, CohortStreamState>;
+  cohortMemberTouched: Set<string>;
+  cohortStreamTouched: Set<string>;
+  /** Per-member/stream period activity flags emitted by this fold. */
+  cohortActivity: Map<string, CohortActivityRow>;
   events_applied: number;
   events_counted_only: number;
   events_unknown: number;
@@ -86,6 +112,11 @@ export function emptyDeltas(): FoldDeltas {
     dims: new Map(),
     dimTouched: new Set(),
     dimClosed: new Set(),
+    cohortMembers: new Map(),
+    cohortStreams: new Map(),
+    cohortMemberTouched: new Set(),
+    cohortStreamTouched: new Set(),
+    cohortActivity: new Map(),
     events_applied: 0,
     events_counted_only: 0,
     events_unknown: 0,
@@ -130,6 +161,230 @@ export function eventMs(event: JournalEvent): number {
 
 export function bucketStart(ms: number, bucketMs: number): number {
   return Math.floor(ms / bucketMs) * bucketMs;
+}
+
+/** Start of the week (epoch-aligned) or UTC month containing `ms`. */
+export function cohortStart(ms: number, granularity: CohortGranularity): number {
+  if (granularity === "week") return Math.floor(ms / COHORT_WEEK_MS) * COHORT_WEEK_MS;
+  const date = new Date(ms);
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
+}
+
+/** Start of period `index` relative to a cohort start (index 0 is the cohort period). */
+export function cohortPeriodStart(cohortStartMs: number, granularity: CohortGranularity, index: number): number {
+  if (granularity === "week") return cohortStartMs + index * COHORT_WEEK_MS;
+  const date = new Date(cohortStartMs);
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + index, 1);
+}
+
+/** Exclusive end of period `index`; a period is complete once event time reaches it. */
+export function cohortPeriodEnd(cohortStartMs: number, granularity: CohortGranularity, index = 0): number {
+  return cohortPeriodStart(cohortStartMs, granularity, index + 1);
+}
+
+/** Whole periods between a cohort start and an event time (clamped at zero). */
+export function cohortPeriodIndex(cohortStartMs: number, ms: number, granularity: CohortGranularity): number {
+  if (ms <= cohortStartMs) return 0;
+  if (granularity === "week") return Math.floor((ms - cohortStartMs) / COHORT_WEEK_MS);
+  const from = new Date(cohortStartMs);
+  const to = new Date(ms);
+  return Math.max(0, (to.getUTCFullYear() - from.getUTCFullYear()) * 12 + (to.getUTCMonth() - from.getUTCMonth()));
+}
+
+/**
+ * Median of bigint values with no float conversion. An even count whose two
+ * middle values sum to an odd number yields an exact `.5` decimal string.
+ */
+export function exactMedianBigInt(values: bigint[]): string | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const middle = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[middle]!.toString();
+  const sum = sorted[middle - 1]! + sorted[middle]!;
+  const negative = sum < 0n;
+  const absolute = negative ? -sum : sum;
+  const whole = absolute / 2n;
+  const remainder = absolute % 2n;
+  return `${negative ? "-" : ""}${whole}${remainder === 0n ? "" : ".5"}`;
+}
+
+function ensureCohortMember(
+  context: FoldContext,
+  kind: "sender" | "recipient",
+  entityId: string,
+  token: string,
+  atMs: number,
+  seq: number
+): CohortMemberState {
+  const key = cohortMemberKey(kind, entityId, token);
+  const existing = context.deltas.cohortMembers.get(key);
+  if (existing) return existing;
+  const state: CohortMemberState = {
+    kind,
+    entity_id: entityId,
+    token,
+    first_activity_ms: atMs,
+    first_seq: seq,
+  };
+  context.deltas.cohortMembers.set(key, state);
+  context.deltas.cohortMemberTouched.add(key);
+  return state;
+}
+
+function emitCohortActivity(
+  context: FoldContext,
+  granularity: CohortGranularity,
+  kind: CohortKind,
+  token: string,
+  entityId: string,
+  cohortStartMs: number,
+  periodIndex: number,
+  active: boolean,
+  claiming: boolean
+): void {
+  const key = cohortActivityKey(granularity, kind, token, entityId, cohortStartMs, periodIndex);
+  const existing = context.deltas.cohortActivity.get(key);
+  if (existing) {
+    if (active) existing.active = true;
+    if (claiming) existing.claiming = true;
+    return;
+  }
+  context.deltas.cohortActivity.set(key, {
+    granularity,
+    kind,
+    token,
+    entity_id: entityId,
+    cohort_start_ms: cohortStartMs,
+    period_index: periodIndex,
+    active,
+    claiming,
+  });
+}
+
+function recordEntityActivity(
+  context: FoldContext,
+  kind: CohortKind,
+  entityId: string,
+  token: string,
+  atMs: number,
+  firstActivityMs: number,
+  claiming: boolean
+): void {
+  for (const granularity of COHORT_GRANULARITIES) {
+    const start = cohortStart(firstActivityMs, granularity);
+    const period = cohortPeriodIndex(start, atMs, granularity);
+    emitCohortActivity(context, granularity, kind, token, entityId, start, period, true, claiming);
+  }
+}
+
+function touchMember(
+  context: FoldContext,
+  kind: "sender" | "recipient",
+  entityId: string,
+  token: string,
+  atMs: number,
+  seq: number,
+  claiming: boolean
+): void {
+  const member = ensureCohortMember(context, kind, entityId, token, atMs, seq);
+  recordEntityActivity(context, kind, entityId, token, atMs, member.first_activity_ms, claiming);
+}
+
+function touchStream(context: FoldContext, streamId: string, atMs: number, seq: number, claiming: boolean): void {
+  void seq;
+  const state = context.deltas.cohortStreams.get(streamId);
+  if (!state) return;
+  if (atMs > state.last_activity_ms) {
+    state.last_activity_ms = atMs;
+    context.deltas.cohortStreamTouched.add(streamId);
+  }
+  recordEntityActivity(context, "stream", streamId, state.token, atMs, state.created_ms, claiming);
+}
+
+function recordCohortCreation(context: FoldContext, dim: StreamDim, atMs: number, seq: number): void {
+  const state: CohortStreamState = {
+    stream_id: dim.stream_id,
+    token: dim.token,
+    sender: dim.sender,
+    recipient: dim.recipient,
+    created_ms: atMs,
+    created_seq: seq,
+    first_claim_ms: null,
+    first_claim_delay_ms: null,
+    deposit: dim.deposit,
+    end_ms: dim.end_ms,
+    outcome: "active",
+    terminal_ms: null,
+    last_activity_ms: atMs,
+  };
+  context.deltas.cohortStreams.set(dim.stream_id, state);
+  context.deltas.cohortStreamTouched.add(dim.stream_id);
+  touchMember(context, "sender", dim.sender, dim.token, atMs, seq, false);
+  touchMember(context, "recipient", dim.recipient, dim.token, atMs, seq, false);
+  touchStream(context, dim.stream_id, atMs, seq, false);
+}
+
+function recordCohortWithdrawal(
+  context: FoldContext,
+  dim: StreamDim,
+  who: string,
+  atMs: number,
+  seq: number,
+  amount: bigint,
+  withdrawnTotal: bigint
+): void {
+  const claiming = amount > 0n;
+  touchMember(context, "sender", dim.sender, dim.token, atMs, seq, claiming);
+  touchMember(context, "recipient", who, dim.token, atMs, seq, claiming);
+  if (dim.recipient !== who) touchMember(context, "recipient", dim.recipient, dim.token, atMs, seq, claiming);
+  const state = context.deltas.cohortStreams.get(dim.stream_id);
+  if (state) {
+    if (state.first_claim_ms === null) {
+      state.first_claim_ms = atMs;
+      state.first_claim_delay_ms = Math.max(0, atMs - state.created_ms);
+    }
+    if (withdrawnTotal === dim.deposit && state.outcome !== "completed") {
+      state.outcome = "completed";
+      state.terminal_ms = atMs;
+    }
+    state.deposit = dim.deposit;
+    state.end_ms = dim.end_ms;
+    context.deltas.cohortStreamTouched.add(dim.stream_id);
+  }
+  touchStream(context, dim.stream_id, atMs, seq, claiming);
+}
+
+function recordCohortCancellation(
+  context: FoldContext,
+  dim: StreamDim,
+  atMs: number,
+  seq: number,
+  recipientAmount: bigint
+): void {
+  const claiming = recipientAmount > 0n;
+  touchMember(context, "sender", dim.sender, dim.token, atMs, seq, claiming);
+  touchMember(context, "recipient", dim.recipient, dim.token, atMs, seq, claiming);
+  const state = context.deltas.cohortStreams.get(dim.stream_id);
+  if (state) {
+    if (state.outcome !== "completed") state.outcome = "cancelled";
+    if (state.terminal_ms === null) state.terminal_ms = atMs;
+    state.deposit = dim.deposit;
+    state.end_ms = dim.end_ms;
+    context.deltas.cohortStreamTouched.add(dim.stream_id);
+  }
+  touchStream(context, dim.stream_id, atMs, seq, claiming);
+}
+
+function recordCohortLifecycleActivity(context: FoldContext, dim: StreamDim, atMs: number, seq: number): void {
+  touchMember(context, "sender", dim.sender, dim.token, atMs, seq, false);
+  touchMember(context, "recipient", dim.recipient, dim.token, atMs, seq, false);
+  const state = context.deltas.cohortStreams.get(dim.stream_id);
+  if (state) {
+    state.deposit = dim.deposit;
+    state.end_ms = dim.end_ms;
+    context.deltas.cohortStreamTouched.add(dim.stream_id);
+  }
+  touchStream(context, dim.stream_id, atMs, seq, false);
 }
 
 /** Floor division, matching the contract's and the frontend oracle's rate math. */
@@ -439,6 +694,7 @@ function createStream(context: FoldContext, event: JournalEvent): void {
 
   // Scheduled execution preserves the start and immediately credits elapsed accrual.
   addSchedule(context, dim, endMs, 1);
+  recordCohortCreation(context, dim, at, event.seq);
   deltas.events_applied += 1;
 }
 
@@ -488,6 +744,8 @@ function topUp(context: FoldContext, event: JournalEvent): void {
 
   const bucket = bucketRow(deltas, token, at, bucketMs);
   bucket.funded += amount;
+  recordCohortLifecycleActivity(context, dim, at, event.seq);
+  if (payer !== dim.sender) touchMember(context, "sender", payer, token, at, event.seq, false);
   deltas.events_applied += 1;
 }
 
@@ -532,6 +790,7 @@ function withdrawn(context: FoldContext, event: JournalEvent): void {
       tRow.completed_streams += 1n;
     }
   }
+  recordCohortWithdrawal(context, dim, who, at, event.seq, amount, withdrawnTotal ?? dim.claimed);
   deltas.events_applied += 1;
 }
 
@@ -600,6 +859,7 @@ function cancelled(context: FoldContext, event: JournalEvent): void {
   addSchedule(context, dim, stopRealMs, 1);
   deltas.dimTouched.add(dim.stream_id);
   deltas.dimClosed.add(dim.stream_id);
+  recordCohortCancellation(context, dim, at, event.seq, recipientAmount);
   deltas.events_applied += 1;
 }
 
@@ -621,6 +881,7 @@ function paused(context: FoldContext, event: JournalEvent): void {
   addressRow(deltas, dim.sender, "sender", dim.token).rate_per_second -= rate;
   addressRow(deltas, dim.recipient, "recipient", dim.token).rate_per_second -= rate;
   assetRow(deltas, dim.token).rate_per_second -= rate;
+  recordCohortLifecycleActivity(context, dim, eventMs(event), event.seq);
   deltas.events_applied += 1;
 }
 
@@ -654,6 +915,7 @@ function resumed(context: FoldContext, event: JournalEvent): void {
   addressRow(deltas, dim.sender, "sender", dim.token).rate_per_second += dim.rate_per_second;
   addressRow(deltas, dim.recipient, "recipient", dim.token).rate_per_second += dim.rate_per_second;
   assetRow(deltas, dim.token).rate_per_second += dim.rate_per_second;
+  recordCohortLifecycleActivity(context, dim, eventMs(event), event.seq);
   deltas.events_applied += 1;
 }
 
@@ -717,6 +979,7 @@ function rateChanged(context: FoldContext, event: JournalEvent): void {
   senderRow.rate_per_second += shift;
   recipientRow.rate_per_second += shift;
   asset.rate_per_second += shift;
+  recordCohortLifecycleActivity(context, dim, at, event.seq);
   deltas.events_applied += 1;
 }
 
@@ -730,6 +993,7 @@ function refundTargetChanged(context: FoldContext, event: JournalEvent): void {
   }
   dim.refund_target = target;
   context.deltas.dimTouched.add(dim.stream_id);
+  recordCohortLifecycleActivity(context, dim, eventMs(event), event.seq);
   context.deltas.events_applied += 1;
 }
 
@@ -748,6 +1012,12 @@ function ownershipMoved(context: FoldContext, event: JournalEvent): void {
   if (role === "sender") dim.sender = next;
   else dim.recipient = next;
   deltas.dimTouched.add(dim.stream_id);
+  const at = eventMs(event);
+  touchMember(context, role, previous, dim.token, at, event.seq, false);
+  touchMember(context, role, next, dim.token, at, event.seq, false);
+  if (role === "sender") touchMember(context, "recipient", dim.recipient, dim.token, at, event.seq, false);
+  else touchMember(context, "sender", dim.sender, dim.token, at, event.seq, false);
+  touchStream(context, dim.stream_id, at, event.seq, false);
   deltas.events_applied += 1;
 }
 
@@ -766,6 +1036,11 @@ function senderTransferred(context: FoldContext, event: JournalEvent): void {
   dim.refund_target = refundRights ? to : dim.refund_target ?? from;
   dim.sender = to;
   deltas.dimTouched.add(dim.stream_id);
+  const at = eventMs(event);
+  touchMember(context, "sender", from, dim.token, at, event.seq, false);
+  touchMember(context, "sender", to, dim.token, at, event.seq, false);
+  touchMember(context, "recipient", dim.recipient, dim.token, at, event.seq, false);
+  touchStream(context, dim.stream_id, at, event.seq, false);
   deltas.events_applied += 1;
 }
 

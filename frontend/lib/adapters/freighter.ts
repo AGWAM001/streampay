@@ -14,9 +14,14 @@ const {
   requestAccess,
   signTransaction,
   getNetworkDetails,
+  getAddress,
 } = freighterApi;
 import { Networks } from "@stellar/stellar-sdk";
 import type { WalletAdapter } from "../wallet-adapter";
+import {
+  defaultNetworkWarningStore,
+  findNetworkMismatch,
+} from "../network.ts";
 
 const EXPECTED_NETWORK =
   process.env.NEXT_PUBLIC_NETWORK === "PUBLIC"
@@ -66,15 +71,39 @@ export class FreighterAdapter implements WalletAdapter {
     if (netErr) {
       throw new Error(`Could not read Freighter network: ${netErr.message}`);
     }
-    if (networkPassphrase !== EXPECTED_NETWORK) {
+    const mismatch = findNetworkMismatch({ networkPassphrase });
+    if (mismatch) {
+      defaultNetworkWarningStore.report({ state: "mismatch", mismatch });
       const label =
         EXPECTED_NETWORK === Networks.PUBLIC ? "Mainnet" : "Testnet";
       throw new Error(
         `Freighter is on the wrong network. Switch to Stellar ${label} and try again.`
       );
     }
+    defaultNetworkWarningStore.report({ state: "match" });
 
     return { address, network: networkPassphrase };
+  }
+
+  async getNetwork(): Promise<{ networkPassphrase?: string; error?: unknown }> {
+    try {
+      const { networkPassphrase, error } = await getNetworkDetails();
+      if (error) return { error };
+      return { networkPassphrase };
+    } catch (error) {
+      return { error };
+    }
+  }
+
+  async getAddress(): Promise<string | null> {
+    try {
+      if (typeof getAddress !== "function") return null;
+      const res = await getAddress();
+      if (res?.error || !res?.address) return null;
+      return res.address;
+    } catch {
+      return null;
+    }
   }
 
   async signTransaction(txXdr: string, network: string): Promise<string> {

@@ -106,6 +106,12 @@ export async function renderStory(page: Page, id: string, theme: VisualTheme): P
     return route.abort();
   });
 
+  // The stream detail stories intentionally run without a backend. Return an
+  // empty, deterministic indexer page so the invoice matcher settles cleanly.
+  await page.route("**/api/stream-history**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ events: [], next_cursor: null }) })
+  );
+
   await page.goto(
     `/iframe.html?id=${encodeURIComponent(id)}&viewMode=story&globals=theme%3A${theme}`
   );

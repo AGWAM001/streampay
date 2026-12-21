@@ -20,6 +20,13 @@
 
 import { Networks } from "@stellar/stellar-sdk";
 import type { WalletAdapter } from "../wallet-adapter";
+import {
+  APP_NETWORK_LABEL,
+  defaultNetworkWarningStore,
+  findNetworkMismatch,
+  passphraseForNetworkLabel,
+  WrongNetworkError,
+} from "../network.ts";
 
 /** Albedo network label expected by the `tx` intent. */
 type AlbedoNetwork = "testnet" | "public";
@@ -90,6 +97,22 @@ export class AlbedoAdapter implements WalletAdapter {
     return { address: pubkey, network: expectedPassphrase };
   }
 
+  async getNetwork(): Promise<{ networkPassphrase?: string; error?: unknown }> {
+    if (!this._network) return {};
+    return { networkPassphrase: this._network };
+  }
+
+  async getAddress(): Promise<string | null> {
+    return this._address;
+  }
+
+  clearNetworkMismatch(): void {
+    this._network =
+      process.env.NEXT_PUBLIC_NETWORK === "PUBLIC"
+        ? Networks.PUBLIC
+        : Networks.TESTNET;
+  }
+
   async signTransaction(txXdr: string, network: string): Promise<string> {
     const sdk = await albedo();
     const networkLabel = passphraseToLabel(network);
@@ -103,10 +126,28 @@ export class AlbedoAdapter implements WalletAdapter {
       throw new Error("Albedo did not return a signed transaction.");
     }
     if (result.network !== networkLabel) {
-      throw new Error(
+      const reportedPassphrase = passphraseForNetworkLabel(
+        String(result.network ?? "")
+      );
+      this._network = reportedPassphrase;
+      const mismatch =
+        findNetworkMismatch(
+          { networkPassphrase: reportedPassphrase },
+          APP_NETWORK_LABEL
+        ) ?? {
+          appLabel: APP_NETWORK_LABEL,
+          walletLabel: "unknown" as const,
+          walletPassphrase: reportedPassphrase || String(result.network ?? ""),
+        };
+      defaultNetworkWarningStore.report({ state: "mismatch", mismatch });
+      throw new WrongNetworkError(
+        mismatch,
+        "albedo",
         `Albedo signed on the wrong network: got "${result.network}", expected "${networkLabel}".`
       );
     }
+    this._network = network;
+    defaultNetworkWarningStore.report({ state: "match" });
     return result.signed_envelope_xdr;
   }
 

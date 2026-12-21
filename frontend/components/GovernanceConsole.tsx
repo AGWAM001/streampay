@@ -32,6 +32,7 @@ import {
   PolicyBoundsPanel,
 } from "./GovernancePanels";
 import MutationConfirmation from "./MutationConfirmation";
+import ScreeningReviewQueue from "./ScreeningReviewQueue";
 import WalletButton from "./WalletButton";
 
 interface PendingMutation {
@@ -217,6 +218,7 @@ export default function GovernanceConsole() {
           <GovernorSetPanel snapshot={snapshot} address={address} now={now} busy={busy} onReview={review} />
           <KeyRotationPanel key={`${snapshot.signers.join(",")}:${snapshot.vetoWindow}`} snapshot={snapshot} address={address} now={now} busy={busy} onReview={review} />
           <GovernanceAuditLogPanel entries={entries} onClear={() => setEntries([])} />
+          {address && !isReadOnly && <ScreeningReviewQueue />}
         </div>
       )}
       {pending && snapshot && <MutationConfirmation

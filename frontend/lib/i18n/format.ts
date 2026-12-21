@@ -10,7 +10,7 @@
  */
 
 import IntlMessageFormat from "intl-messageformat";
-import { catalogFor, type MessageArgs, type MessageKey } from "./messages";
+import { catalogFor, type MessageArgs, type MessageKey, type MessageParams } from "./messages";
 import { DEFAULT_LOCALE, type Locale } from "./locales";
 
 const LOCALE_SEPARATOR = "\u0000";
@@ -66,4 +66,12 @@ export function makeFormatter(locale: Locale) {
     formatMessage(locale, key, ...args);
 }
 
-export type Formatter = ReturnType<typeof makeFormatter>;
+/**
+ * Overloads keep parameterless keys callable with one argument while requiring
+ * the exact interpolation object for parameterized keys. A conditional rest
+ * tuple here widens to the full key union at ordinary call sites under TS 6.
+ */
+export type Formatter = {
+  <K extends Exclude<MessageKey, keyof MessageParams>>(key: K): string;
+  <K extends keyof MessageParams>(key: K, params: MessageParams[K]): string;
+};

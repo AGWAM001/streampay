@@ -1,0 +1,208 @@
+{
+  "version": 1,
+  "description": "Synthetic baseline ledger events for ingest chaos tests (#893). Four stream lifecycles; no real addresses. Event ids sort lexicographically in delivery order, which is the (ledger, id) order the store folds in.",
+  "contractId": "CCHAOS",
+  "firstLedger": 100,
+  "tip": 160,
+  "ledgers": [
+    {
+      "ledger": 100,
+      "events": [
+        {
+          "id": "0000000100-0000001",
+          "streamId": "1",
+          "name": "stream_created",
+          "data": {
+            "sender": "GSENDER1",
+            "recipient": "GRECIPIENT1",
+            "token": "CTOKEN",
+            "deposit": "15000000",
+            "start_time": "1000",
+            "end_time": "2000",
+            "cancelable": true
+          }
+        }
+      ]
+    },
+    {
+      "ledger": 105,
+      "events": [
+        {
+          "id": "0000000105-0000001",
+          "streamId": "1",
+          "name": "withdrawn",
+          "data": {
+            "withdrawn_total": "2000000"
+          }
+        }
+      ]
+    },
+    {
+      "ledger": 110,
+      "events": [
+        {
+          "id": "0000000110-0000001",
+          "streamId": "1",
+          "name": "stream_topped_up",
+          "data": {
+            "new_deposit": "20000000"
+          }
+        }
+      ]
+    },
+    {
+      "ledger": 115,
+      "events": [
+        {
+          "id": "0000000115-0000001",
+          "streamId": "1",
+          "name": "stream_cancelled",
+          "data": {
+            "cancelled_by": "GSENDER1",
+            "recipient_amount": "3000000",
+            "sender_amount": "10000000"
+          }
+        }
+      ]
+    },
+    {
+      "ledger": 118,
+      "events": [
+        {
+          "id": "0000000118-0000001",
+          "streamId": "2",
+          "name": "stream_created",
+          "data": {
+            "sender": "GSENDER2",
+            "recipient": "GRECIPIENT2",
+            "token": "CTOKEN",
+            "deposit": "15000000",
+            "start_time": "1000",
+            "end_time": "2000",
+            "cancelable": true
+          }
+        }
+      ]
+    },
+    {
+      "ledger": 123,
+      "events": [
+        {
+          "id": "0000000123-0000001",
+          "streamId": "2",
+          "name": "withdrawn",
+          "data": {
+            "withdrawn_total": "1000000"
+          }
+        }
+      ]
+    },
+    {
+      "ledger": 128,
+      "events": [
+        {
+          "id": "0000000128-0000001",
+          "streamId": "2",
+          "name": "stream_topped_up",
+          "data": {
+            "new_deposit": "18000000"
+          }
+        }
+      ]
+    },
+    {
+      "ledger": 136,
+      "events": [
+        {
+          "id": "0000000136-0000001",
+          "streamId": "2",
+          "name": "withdrawn",
+          "data": {
+            "withdrawn_total": "2500000"
+          }
+        }
+      ]
+    },
+    {
+      "ledger": 140,
+      "events": [
+        {
+          "id": "0000000140-0000001",
+          "streamId": "3",
+          "name": "stream_created",
+          "data": {
+            "sender": "GSENDER3",
+            "recipient": "GRECIPIENT3",
+            "token": "CTOKEN",
+            "deposit": "15000000",
+            "start_time": "1000",
+            "end_time": "2000",
+            "cancelable": true
+          }
+        },
+        {
+          "id": "0000000140-0000002",
+          "streamId": "4",
+          "name": "stream_created",
+          "data": {
+            "sender": "GSENDER4",
+            "recipient": "GRECIPIENT4",
+            "token": "CTOKEN",
+            "deposit": "15000000",
+            "start_time": "1000",
+            "end_time": "2000",
+            "cancelable": true
+          }
+        }
+      ]
+    },
+    {
+      "ledger": 145,
+      "events": [
+        {
+          "id": "0000000145-0000001",
+          "streamId": "3",
+          "name": "withdrawn",
+          "data": {
+            "withdrawn_total": "500000"
+          }
+        }
+      ]
+    },
+    {
+      "ledger": 150,
+      "events": [
+        {
+          "id": "0000000150-0000001",
+          "streamId": "3",
+          "name": "stream_paused",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "ledger": 155,
+      "events": [
+        {
+          "id": "0000000155-0000001",
+          "streamId": "3",
+          "name": "stream_resumed",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "ledger": 158,
+      "events": [
+        {
+          "id": "0000000158-0000001",
+          "streamId": "4",
+          "name": "withdrawn",
+          "data": {
+            "withdrawn_total": "700000"
+          }
+        }
+      ]
+    }
+  ]
+}

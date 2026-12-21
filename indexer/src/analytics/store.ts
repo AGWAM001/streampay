@@ -1,12 +1,25 @@
 import type Database from "better-sqlite3";
-import { bucketStart, emptyDeltas, foldEvents, type FoldContext, type FoldDeltas } from "./fold.js";
+import {
+  bucketStart,
+  cohortMemberKey,
+  cohortPeriodEnd,
+  cohortStart,
+  emptyDeltas,
+  exactMedianBigInt,
+  foldEvents,
+  type FoldContext,
+  type FoldDeltas,
+} from "./fold.js";
 import {
   ANALYTICS_DIRTY_LEDGER_KEY,
   ANALYTICS_DIRTY_REASON_KEY,
   ANALYTICS_HISTORY_KEY,
   ANALYTICS_HISTORY_VERSION,
   ANALYTICS_HISTORY_START_LEDGER_KEY,
+  COHORT_EXPORT_SCHEMA,
   DEFAULT_ANALYTICS_CONFIG,
+  DEFAULT_COHORT_PERIODS,
+  MAX_COHORT_PERIODS,
   RATE_SCALE,
   VIEW_NAMES,
   type AccrualBucketRow,
@@ -15,6 +28,15 @@ import {
   type AnalyticsSnapshot,
   type AssetAggregatesRow,
   type AssetTotalsRow,
+  type CohortActivityRow,
+  type CohortFunnelData,
+  type CohortFunnelRow,
+  type CohortGranularity,
+  type CohortKind,
+  type CohortMemberState,
+  type CohortRetentionData,
+  type CohortRetentionRow,
+  type CohortStreamState,
   type GateResult,
   type JournalEvent,
   type JournalSource,
@@ -59,8 +81,16 @@ const TABLES = {
   rate_ladder: "analytics_rate_ladder",
   template_totals: "analytics_template_totals",
   streams: "analytics_streams",
+  cohort_retention: "analytics_cohort_retention",
+  cohort_funnel: "analytics_cohort_streams",
 } as const;
 const RATE_EVENTS_TABLE = "analytics_rate_events";
+const COHORT_TABLES = {
+  members: "analytics_cohort_members",
+  streams: "analytics_cohort_streams",
+  activity: "analytics_cohort_activity",
+  retention: "analytics_cohort_retention",
+} as const;
 const TEMPLATE_BINDINGS_TABLE = "analytics_template_bindings";
 const TEMPLATE_DURATIONS_TABLE = "analytics_template_cancel_durations";
 
@@ -81,6 +111,8 @@ const MEASURES: Record<keyof typeof TABLES, string[]> = {
     "refunded",
   ],
   streams: [],
+  cohort_retention: [],
+  cohort_funnel: [],
 };
 
 const KEYS: Record<keyof typeof TABLES, string[]> = {
@@ -90,7 +122,23 @@ const KEYS: Record<keyof typeof TABLES, string[]> = {
   rate_ladder: ["token", "bucket_start_ms"],
   template_totals: ["template_id", "template_version", "token"],
   streams: ["stream_id"],
+  cohort_retention: ["granularity", "kind", "token", "cohort_start_ms", "period_index"],
+  cohort_funnel: ["stream_id"],
 };
+
+function formatRatio(numerator: number, denominator: number): string | null {
+  if (denominator <= 0) return null;
+  const scaled = (BigInt(numerator) * 1_000_000n) / BigInt(denominator);
+  const whole = scaled / 1_000_000n;
+  const fraction = (scaled % 1_000_000n).toString().padStart(6, "0");
+  return `${whole}.${fraction}`;
+}
+
+function chunked<T>(items: T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let index = 0; index < items.length; index += size) chunks.push(items.slice(index, index + size));
+  return chunks;
+}
 
 export interface ForecastPoint {
   bucket_start_ms: number;
@@ -147,6 +195,9 @@ export class AnalyticsStore {
     this.db = db;
     this.journal = journal;
     this.config = { ...DEFAULT_ANALYTICS_CONFIG, ...(options.config ?? {}) };
+    if (!Number.isSafeInteger(this.config.cohortMinSize) || this.config.cohortMinSize < 1) {
+      throw new Error("Analytics cohortMinSize must be a positive safe integer");
+    }
     this.now = options.now ?? Date.now;
 
     const tableExists = (table: string): boolean => this.db
@@ -272,6 +323,37 @@ export class AnalyticsStore {
       CREATE INDEX IF NOT EXISTS analytics_accrual_time ON analytics_accrual_buckets(bucket_start_ms, token);
       CREATE INDEX IF NOT EXISTS analytics_ladder_time ON analytics_rate_ladder(token, bucket_start_ms);
       CREATE INDEX IF NOT EXISTS analytics_rate_events_time ON analytics_rate_events(token, effective_ms);
+      CREATE TABLE IF NOT EXISTS analytics_cohort_members (
+        kind TEXT NOT NULL, entity_id TEXT NOT NULL, token TEXT NOT NULL,
+        first_activity_ms INTEGER NOT NULL, first_seq INTEGER NOT NULL,
+        updated_seq INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (kind, entity_id, token)
+      );
+      CREATE TABLE IF NOT EXISTS analytics_cohort_streams (
+        stream_id TEXT PRIMARY KEY, token TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL,
+        created_ms INTEGER NOT NULL, created_seq INTEGER NOT NULL,
+        first_claim_ms INTEGER, first_claim_delay_ms INTEGER,
+        deposit TEXT NOT NULL, end_ms INTEGER NOT NULL,
+        outcome TEXT NOT NULL, terminal_ms INTEGER,
+        last_activity_ms INTEGER NOT NULL, updated_seq INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS analytics_cohort_activity (
+        granularity TEXT NOT NULL, kind TEXT NOT NULL, token TEXT NOT NULL, entity_id TEXT NOT NULL,
+        cohort_start_ms INTEGER NOT NULL, period_index INTEGER NOT NULL,
+        active INTEGER NOT NULL DEFAULT 0, claiming INTEGER NOT NULL DEFAULT 0,
+        updated_seq INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (granularity, kind, token, entity_id, cohort_start_ms, period_index)
+      );
+      CREATE TABLE IF NOT EXISTS analytics_cohort_retention (
+        granularity TEXT NOT NULL, kind TEXT NOT NULL, token TEXT NOT NULL,
+        cohort_start_ms INTEGER NOT NULL, period_index INTEGER NOT NULL,
+        active_count INTEGER NOT NULL DEFAULT 0, claiming_count INTEGER NOT NULL DEFAULT 0,
+        updated_seq INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (granularity, kind, token, cohort_start_ms, period_index)
+      );
+      CREATE INDEX IF NOT EXISTS analytics_cohort_members_lookup ON analytics_cohort_members(token, kind, first_activity_ms);
+      CREATE INDEX IF NOT EXISTS analytics_cohort_streams_lookup ON analytics_cohort_streams(token, created_ms);
+      CREATE INDEX IF NOT EXISTS analytics_cohort_retention_lookup ON analytics_cohort_retention(granularity, token, kind, cohort_start_ms);
       CREATE TABLE IF NOT EXISTS analytics_watermarks (
         view TEXT PRIMARY KEY, last_seq INTEGER NOT NULL, last_ledger INTEGER NOT NULL,
         last_event_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL
@@ -338,6 +420,7 @@ export class AnalyticsStore {
       if (events.length === 0) return null;
       const context = this.foldContext();
       this.loadDims(context, events);
+      this.loadCohortState(context, events);
       foldEvents(context, events);
       const writes = this.writeDeltas(context.deltas);
       this.advanceWatermarks(context.deltas, this.watermarkEventMs(context.deltas));
@@ -415,7 +498,7 @@ export class AnalyticsStore {
     }
 
     const eventMs = context.deltas.last_seq > 0 ? context.deltas.last_event_ms : this.lastJournalEventMs();
-    for (const table of [...Object.values(TABLES), RATE_EVENTS_TABLE, TEMPLATE_BINDINGS_TABLE, TEMPLATE_DURATIONS_TABLE]) {
+    for (const table of [...Object.values(TABLES), ...Object.values(COHORT_TABLES), RATE_EVENTS_TABLE, TEMPLATE_BINDINGS_TABLE, TEMPLATE_DURATIONS_TABLE]) {
       this.db.exec(`DELETE FROM ${table}`);
     }
     const writes = this.writeDeltas(context.deltas);
@@ -817,6 +900,255 @@ export class AnalyticsStore {
   }
 
   /**
+   * First-activity cohort retention matrix. Reads only materialized cohort
+   * tables; young (incomplete) period cells are flagged and left null instead
+   * of reporting a misleading zero, and small cohorts are suppressed.
+   */
+  readCohortRetention(options: {
+    granularity: CohortGranularity;
+    token?: string;
+    kind?: CohortKind;
+    periods?: number;
+  }): CohortRetentionData {
+    const granularity = options.granularity;
+    const periods = Math.max(
+      1,
+      Math.min(MAX_COHORT_PERIODS, Math.floor(options.periods ?? DEFAULT_COHORT_PERIODS)),
+    );
+    const clauses = ["granularity = ?"];
+    const params: unknown[] = [granularity];
+    if (options.token) {
+      clauses.push("token = ?");
+      params.push(options.token);
+    }
+    if (options.kind) {
+      clauses.push("kind = ?");
+      params.push(options.kind);
+    }
+    const aggregate = this.db
+      .prepare(
+        `SELECT token, kind, cohort_start_ms, period_index, active_count, claiming_count
+         FROM ${COHORT_TABLES.retention} WHERE ${clauses.join(" AND ")}
+         ORDER BY cohort_start_ms ASC, token ASC, kind ASC, period_index ASC`,
+      )
+      .all(...params) as Array<Record<string, unknown>>;
+
+    type Cohort = {
+      token: string;
+      kind: CohortKind;
+      cohort_start_ms: number;
+      cells: Map<number, { active: number; claiming: number }>;
+    };
+    const cohorts = new Map<string, Cohort>();
+    for (const row of aggregate) {
+      const token = String(row.token);
+      const kind = String(row.kind) as CohortKind;
+      const cohortStartMs = Number(row.cohort_start_ms);
+      const key = `${token}|${kind}|${cohortStartMs}`;
+      let cohort = cohorts.get(key);
+      if (!cohort) {
+        cohort = { token, kind, cohort_start_ms: cohortStartMs, cells: new Map() };
+        cohorts.set(key, cohort);
+      }
+      cohort.cells.set(Number(row.period_index), {
+        active: Number(row.active_count),
+        claiming: Number(row.claiming_count),
+      });
+    }
+
+    const asOf = this.cohortAsOfMs();
+    const minSize = this.config.cohortMinSize;
+    const out: CohortRetentionRow[] = [];
+    const ordered = [...cohorts.values()].sort((left, right) =>
+      left.cohort_start_ms - right.cohort_start_ms ||
+      left.token.localeCompare(right.token) ||
+      left.kind.localeCompare(right.kind),
+    );
+    for (const cohort of ordered) {
+      const size = cohort.cells.get(0)?.active ?? 0;
+      const suppressed = size < minSize;
+      for (let periodIndex = 0; periodIndex < periods; periodIndex += 1) {
+        const partial = asOf < cohortPeriodEnd(cohort.cohort_start_ms, granularity, periodIndex);
+        const base = {
+          granularity,
+          kind: cohort.kind,
+          token: cohort.token,
+          cohort_start_ms: cohort.cohort_start_ms,
+          period_index: periodIndex,
+          partial_period: partial,
+        };
+        if (suppressed) {
+          out.push({
+            ...base,
+            cohort_size: null,
+            active_count: null,
+            claiming_count: null,
+            active_rate: null,
+            claiming_rate: null,
+            suppressed: true,
+          });
+        } else if (partial) {
+          out.push({
+            ...base,
+            cohort_size: size,
+            active_count: null,
+            claiming_count: null,
+            active_rate: null,
+            claiming_rate: null,
+            suppressed: false,
+          });
+        } else {
+          const cell = cohort.cells.get(periodIndex);
+          const active = cell?.active ?? 0;
+          const claiming = cell?.claiming ?? 0;
+          out.push({
+            ...base,
+            cohort_size: size,
+            active_count: active,
+            claiming_count: claiming,
+            active_rate: formatRatio(active, size),
+            claiming_rate: formatRatio(claiming, size),
+            suppressed: false,
+          });
+        }
+      }
+    }
+    return {
+      schema_version: COHORT_EXPORT_SCHEMA,
+      granularity,
+      token: options.token ?? null,
+      kind: options.kind ?? null,
+      as_of_ms: asOf,
+      min_cohort_size: minSize,
+      periods,
+      cohorts: ordered.length,
+      rows: out,
+    };
+  }
+
+  /**
+   * Stream lifecycle funnel by first-activity cohort: created -> first claim ->
+   * completed/cancelled/expired, exact median time-to-first-claim, completion
+   * and cancellation rates. Reads only materialized cohort stream facts.
+   */
+  readCohortFunnel(options: {
+    granularity: CohortGranularity;
+    token?: string;
+  }): CohortFunnelData {
+    const granularity = options.granularity;
+    const params: unknown[] = [];
+    let where = "";
+    if (options.token) {
+      where = "WHERE token = ?";
+      params.push(options.token);
+    }
+    const streamRows = this.db
+      .prepare(`SELECT * FROM ${COHORT_TABLES.streams} ${where} ORDER BY created_ms ASC, stream_id ASC`)
+      .all(...params) as Array<Record<string, unknown>>;
+
+    type Group = { token: string; cohort_start_ms: number; streams: CohortStreamState[] };
+    const groups = new Map<string, Group>();
+    for (const row of streamRows) {
+      const state = this.toCohortStream(row);
+      const cohortStartMs = cohortStart(state.created_ms, granularity);
+      const key = `${state.token}|${cohortStartMs}`;
+      let group = groups.get(key);
+      if (!group) {
+        group = { token: state.token, cohort_start_ms: cohortStartMs, streams: [] };
+        groups.set(key, group);
+      }
+      group.streams.push(state);
+    }
+
+    const asOf = this.cohortAsOfMs();
+    const minSize = this.config.cohortMinSize;
+    const out: CohortFunnelRow[] = [];
+    const ordered = [...groups.values()].sort((left, right) =>
+      left.cohort_start_ms - right.cohort_start_ms || left.token.localeCompare(right.token),
+    );
+    for (const group of ordered) {
+      const created = group.streams.length;
+      const suppressed = created < minSize;
+      const partial = asOf < cohortPeriodEnd(group.cohort_start_ms, granularity, 0);
+      const base = {
+        granularity,
+        token: group.token,
+        cohort_start_ms: group.cohort_start_ms,
+        partial_period: partial,
+      };
+      if (suppressed) {
+        out.push({
+          ...base,
+          cohort_size: null,
+          streams_created: null,
+          streams_first_claimed: null,
+          streams_completed: null,
+          streams_cancelled: null,
+          streams_expired: null,
+          streams_active: null,
+          conversion_created_to_first_claim: null,
+          conversion_first_claim_to_completed: null,
+          completion_rate: null,
+          cancellation_rate: null,
+          median_time_to_first_claim_ms: null,
+          suppressed: true,
+        });
+        continue;
+      }
+      const firstClaimed = group.streams.filter((stream) => stream.first_claim_ms !== null).length;
+      const completed = group.streams.filter((stream) => stream.outcome === "completed").length;
+      const cancelled = group.streams.filter((stream) => stream.outcome === "cancelled").length;
+      const expired = group.streams.filter(
+        (stream) => stream.outcome === "active" && stream.end_ms <= asOf,
+      ).length;
+      const active = group.streams.filter(
+        (stream) => stream.outcome === "active" && stream.end_ms > asOf,
+      ).length;
+      const delays = group.streams
+        .filter((stream) => stream.first_claim_delay_ms !== null)
+        .map((stream) => BigInt(stream.first_claim_delay_ms as number));
+      out.push({
+        ...base,
+        cohort_size: created,
+        streams_created: created,
+        streams_first_claimed: firstClaimed,
+        streams_completed: completed,
+        streams_cancelled: cancelled,
+        streams_expired: expired,
+        streams_active: active,
+        conversion_created_to_first_claim: formatRatio(firstClaimed, created),
+        conversion_first_claim_to_completed: formatRatio(completed, firstClaimed),
+        completion_rate: formatRatio(completed, created),
+        cancellation_rate: formatRatio(cancelled, created),
+        median_time_to_first_claim_ms: exactMedianBigInt(delays),
+        suppressed: false,
+      });
+    }
+    return {
+      schema_version: COHORT_EXPORT_SCHEMA,
+      granularity,
+      token: options.token ?? null,
+      as_of_ms: asOf,
+      min_cohort_size: minSize,
+      cohorts: ordered.length,
+      rows: out,
+    };
+  }
+
+  private cohortAsOfMs(): number {
+    const row = this.db
+      .prepare("SELECT last_event_ms FROM analytics_watermarks WHERE view = 'cohort_funnel'")
+      .get() as { last_event_ms: number } | undefined;
+    return Number(row?.last_event_ms ?? 0);
+  }
+
+  /**
+   * Forecast from cumulative bucket state plus exact effective-time changes.
+   * Historical work is one indexed lookup; only the current bucket and requested
+   * horizon are scanned, and same-bucket changes are integrated as real spans.
+   */
+
+  /**
    * Forecast from cumulative bucket state plus exact effective-time changes.
    * Historical work is one indexed lookup; only the current bucket and requested
    * horizon are scanned, and same-bucket changes are integrated as real spans.
@@ -997,6 +1329,208 @@ export class AnalyticsStore {
     return this.lastJournalEventMs();
   }
 
+  /** Load persisted cohort members/streams this batch touches, so first-activity cohorts stay stable across batches. */
+  private loadCohortState(context: FoldContext, events: JournalEvent[]): void {
+    if (events.length === 0) return;
+    const streamIds = new Set<string>();
+    const addresses = new Set<string>();
+    const collectStrings = (value: unknown): void => {
+      if (typeof value === "string") {
+        if (value.length > 0 && value.length <= 128) addresses.add(value);
+      } else if (Array.isArray(value)) {
+        for (const item of value) collectStrings(item);
+      } else if (value !== null && typeof value === "object") {
+        for (const item of Object.values(value as Record<string, unknown>)) collectStrings(item);
+      }
+    };
+    for (const event of events) {
+      if (event.stream_id) streamIds.add(event.stream_id);
+      const payloadStream = event.payload["stream_id"];
+      if (typeof payloadStream === "string" || typeof payloadStream === "number") {
+        streamIds.add(String(payloadStream));
+      }
+      collectStrings(event.payload);
+    }
+    for (const dim of context.deltas.dims.values()) {
+      addresses.add(dim.sender);
+      addresses.add(dim.recipient);
+      if (dim.refund_target) addresses.add(dim.refund_target);
+    }
+    for (const chunk of chunked([...streamIds], 400)) {
+      const placeholders = chunk.map(() => "?").join(",");
+      const rows = this.db
+        .prepare(`SELECT * FROM ${COHORT_TABLES.streams} WHERE stream_id IN (${placeholders})`)
+        .all(...chunk) as Array<Record<string, unknown>>;
+      for (const row of rows) {
+        const state = this.toCohortStream(row);
+        if (!context.deltas.cohortStreams.has(state.stream_id)) {
+          context.deltas.cohortStreams.set(state.stream_id, state);
+        }
+      }
+    }
+    for (const chunk of chunked([...addresses], 400)) {
+      const placeholders = chunk.map(() => "?").join(",");
+      const rows = this.db
+        .prepare(`SELECT * FROM ${COHORT_TABLES.members} WHERE entity_id IN (${placeholders})`)
+        .all(...chunk) as Array<Record<string, unknown>>;
+      for (const row of rows) {
+        const state = this.toCohortMember(row);
+        const key = cohortMemberKey(state.kind, state.entity_id, state.token);
+        if (!context.deltas.cohortMembers.has(key)) {
+          context.deltas.cohortMembers.set(key, state);
+        }
+      }
+    }
+  }
+
+  private writeCohortDeltas(deltas: FoldDeltas): number {
+    let writes = 0;
+    for (const key of deltas.cohortMemberTouched) {
+      const member = deltas.cohortMembers.get(key);
+      if (!member) continue;
+      const result = this.db
+        .prepare(
+          `INSERT INTO ${COHORT_TABLES.members} (kind, entity_id, token, first_activity_ms, first_seq, updated_seq)
+           VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(kind, entity_id, token) DO NOTHING`,
+        )
+        .run(member.kind, member.entity_id, member.token, member.first_activity_ms, member.first_seq, deltas.last_seq);
+      if (result.changes > 0) writes += 1;
+    }
+    for (const streamId of deltas.cohortStreamTouched) {
+      const state = deltas.cohortStreams.get(streamId);
+      if (!state) continue;
+      this.db
+        .prepare(
+          `INSERT INTO ${COHORT_TABLES.streams}
+           (stream_id, token, sender, recipient, created_ms, created_seq, first_claim_ms, first_claim_delay_ms,
+            deposit, end_ms, outcome, terminal_ms, last_activity_ms, updated_seq)
+           VALUES (@stream_id, @token, @sender, @recipient, @created_ms, @created_seq, @first_claim_ms, @first_claim_delay_ms,
+            @deposit, @end_ms, @outcome, @terminal_ms, @last_activity_ms, @updated_seq)
+           ON CONFLICT(stream_id) DO UPDATE SET
+             token = excluded.token, sender = excluded.sender, recipient = excluded.recipient,
+             first_claim_ms = excluded.first_claim_ms, first_claim_delay_ms = excluded.first_claim_delay_ms,
+             deposit = excluded.deposit, end_ms = excluded.end_ms, outcome = excluded.outcome,
+             terminal_ms = excluded.terminal_ms, last_activity_ms = excluded.last_activity_ms,
+             updated_seq = excluded.updated_seq`,
+        )
+        .run({
+          stream_id: state.stream_id,
+          token: state.token,
+          sender: state.sender,
+          recipient: state.recipient,
+          created_ms: state.created_ms,
+          created_seq: state.created_seq,
+          first_claim_ms: state.first_claim_ms,
+          first_claim_delay_ms: state.first_claim_delay_ms,
+          deposit: String(state.deposit),
+          end_ms: state.end_ms,
+          outcome: state.outcome,
+          terminal_ms: state.terminal_ms,
+          last_activity_ms: state.last_activity_ms,
+          updated_seq: deltas.last_seq,
+        });
+      writes += 1;
+    }
+    for (const row of deltas.cohortActivity.values()) {
+      writes += this.writeCohortActivity(row, deltas.last_seq);
+    }
+    return writes;
+  }
+
+  private writeCohortActivity(row: CohortActivityRow, seq: number): number {
+    const existing = this.db
+      .prepare(
+        `SELECT active, claiming FROM ${COHORT_TABLES.activity}
+         WHERE granularity = ? AND kind = ? AND token = ? AND entity_id = ? AND cohort_start_ms = ? AND period_index = ?`,
+      )
+      .get(
+        row.granularity,
+        row.kind,
+        row.token,
+        row.entity_id,
+        row.cohort_start_ms,
+        row.period_index,
+      ) as { active: number; claiming: number } | undefined;
+    const oldActive = existing ? Number(existing.active) === 1 : false;
+    const oldClaiming = existing ? Number(existing.claiming) === 1 : false;
+    const active = oldActive || row.active;
+    const claiming = oldClaiming || row.claiming;
+    if (active === oldActive && claiming === oldClaiming) return 0;
+    this.db
+      .prepare(
+        `INSERT INTO ${COHORT_TABLES.activity}
+         (granularity, kind, token, entity_id, cohort_start_ms, period_index, active, claiming, updated_seq)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(granularity, kind, token, entity_id, cohort_start_ms, period_index) DO UPDATE SET
+           active = excluded.active, claiming = excluded.claiming, updated_seq = excluded.updated_seq`,
+      )
+      .run(
+        row.granularity,
+        row.kind,
+        row.token,
+        row.entity_id,
+        row.cohort_start_ms,
+        row.period_index,
+        active ? 1 : 0,
+        claiming ? 1 : 0,
+        seq,
+      );
+    const activeDelta = (active ? 1 : 0) - (oldActive ? 1 : 0);
+    const claimingDelta = (claiming ? 1 : 0) - (oldClaiming ? 1 : 0);
+    this.db
+      .prepare(
+        `INSERT INTO ${COHORT_TABLES.retention}
+         (granularity, kind, token, cohort_start_ms, period_index, active_count, claiming_count, updated_seq)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(granularity, kind, token, cohort_start_ms, period_index) DO UPDATE SET
+           active_count = active_count + excluded.active_count,
+           claiming_count = claiming_count + excluded.claiming_count,
+           updated_seq = excluded.updated_seq`,
+      )
+      .run(
+        row.granularity,
+        row.kind,
+        row.token,
+        row.cohort_start_ms,
+        row.period_index,
+        activeDelta,
+        claimingDelta,
+        seq,
+      );
+    return 2;
+  }
+
+  private toCohortMember(row: Record<string, unknown>): CohortMemberState {
+    return {
+      kind: String(row.kind) as CohortMemberState["kind"],
+      entity_id: String(row.entity_id),
+      token: String(row.token),
+      first_activity_ms: Number(row.first_activity_ms),
+      first_seq: Number(row.first_seq),
+    };
+  }
+
+  private toCohortStream(row: Record<string, unknown>): CohortStreamState {
+    return {
+      stream_id: String(row.stream_id),
+      token: String(row.token),
+      sender: String(row.sender),
+      recipient: String(row.recipient),
+      created_ms: Number(row.created_ms),
+      created_seq: Number(row.created_seq),
+      first_claim_ms: row.first_claim_ms === null || row.first_claim_ms === undefined ? null : Number(row.first_claim_ms),
+      first_claim_delay_ms:
+        row.first_claim_delay_ms === null || row.first_claim_delay_ms === undefined
+          ? null
+          : Number(row.first_claim_delay_ms),
+      deposit: BigInt(String(row.deposit)),
+      end_ms: Number(row.end_ms),
+      outcome: String(row.outcome) as CohortStreamState["outcome"],
+      terminal_ms: row.terminal_ms === null || row.terminal_ms === undefined ? null : Number(row.terminal_ms),
+      last_activity_ms: Number(row.last_activity_ms),
+    };
+  }
+
   /** Load the dimensions this batch reads. Streams already folded are left alone. */
   private loadDims(context: FoldContext, events: JournalEvent[]): void {
     if (events.length === 0) return;
@@ -1108,6 +1642,7 @@ export class AnalyticsStore {
       this.upsertDim(dim);
       writes += 1;
     }
+    writes += this.writeCohortDeltas(deltas);
     return writes;
   }
 

@@ -1,0 +1,9 @@
+{
+    "acknowledgement_label": "deps:acknowledged",
+    "notes": "Gate rules for scripts/sbom_diff.py (issue #895). A change matching a rule in require_acknowledgement fails the supply-chain job until a maintainer applies acknowledgement_label to the pull request. Licence changes and source changes are always flagged in the summary; add licence_change or source_change here to gate on them too. Routine patch bumps only get the summary.",
+    "require_acknowledgement": [
+        "new_direct_dependency",
+        "downgrade",
+        "new_install_script"
+    ]
+}

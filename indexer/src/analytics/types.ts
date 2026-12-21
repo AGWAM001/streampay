@@ -7,7 +7,15 @@
  */
 
 /** Every view is a projection of the same fold, watermarked independently. */
-export const VIEW_NAMES = ["address_totals", "asset_totals", "accrual_buckets", "rate_ladder", "template_totals"] as const;
+export const VIEW_NAMES = [
+  "address_totals",
+  "asset_totals",
+  "accrual_buckets",
+  "rate_ladder",
+  "template_totals",
+  "cohort_retention",
+  "cohort_funnel",
+] as const;
 export type ViewName = (typeof VIEW_NAMES)[number];
 
 export const VIEW_HELP: Record<ViewName, string> = {
@@ -16,6 +24,8 @@ export const VIEW_HELP: Record<ViewName, string> = {
   accrual_buckets: "Token x bucket realized flows and event counts, in event time — the stacked-timeseries feed.",
   rate_ladder: "Token x bucket changes to the summed live rate, which is what a forecast integrates.",
   template_totals: "Per (template_id, template_version, token) adoption and outcome aggregates with small-cohort privacy suppression and no address dimensions.",
+  cohort_retention: "First-activity sender, recipient and stream cohorts by week/month, with per-period active and claiming retention counts.",
+  cohort_funnel: "First-activity stream cohorts by week/month: lifecycle funnel counts, conversions, completion/cancellation rates and exact median time-to-first-claim.",
 };
 
 export const ANALYTICS_DIRTY_LEDGER_KEY = "dirty_from_ledger";
@@ -27,6 +37,19 @@ export const ANALYTICS_HISTORY_START_LEDGER_KEY = "complete_event_history_start_
 /** Roles an address can hold on a stream. */
 export const ROLES = ["sender", "recipient", "refund"] as const;
 export type Role = (typeof ROLES)[number];
+
+/** Cohort period granularity; periods are aligned to the Unix epoch (UTC). */
+export const COHORT_GRANULARITIES = ["week", "month"] as const;
+export type CohortGranularity = (typeof COHORT_GRANULARITIES)[number];
+
+/** Cohort entity kinds. Senders and recipients are members; streams are the funnel unit. */
+export const COHORT_KINDS = ["sender", "recipient", "stream"] as const;
+export type CohortKind = (typeof COHORT_KINDS)[number];
+
+export const COHORT_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+export const COHORT_EXPORT_SCHEMA = "streampay.cohort-export/v1";
+export const DEFAULT_COHORT_PERIODS = 12;
+export const MAX_COHORT_PERIODS = 104;
 
 export interface AddressTotalsRow {
   address: string;
@@ -193,6 +216,101 @@ export interface RetractedJournalEvent {
   retract_reason: string | null;
 }
 
+/** Materialized cohort dimension for one sender or recipient (per token). */
+export interface CohortMemberState {
+  kind: "sender" | "recipient";
+  entity_id: string;
+  token: string;
+  first_activity_ms: number;
+  first_seq: number;
+}
+
+/** Materialized lifecycle facts for one stream's first-activity cohort. */
+export interface CohortStreamState {
+  stream_id: string;
+  token: string;
+  sender: string;
+  recipient: string;
+  created_ms: number;
+  created_seq: number;
+  first_claim_ms: number | null;
+  first_claim_delay_ms: number | null;
+  deposit: bigint;
+  end_ms: number;
+  outcome: "active" | "completed" | "cancelled";
+  terminal_ms: number | null;
+  last_activity_ms: number;
+}
+
+/** One member/stream's activity in one cohort period. Flags are monotonic (once true, true). */
+export interface CohortActivityRow {
+  granularity: CohortGranularity;
+  kind: CohortKind;
+  token: string;
+  entity_id: string;
+  cohort_start_ms: number;
+  period_index: number;
+  active: boolean;
+  claiming: boolean;
+}
+
+export interface CohortRetentionRow {
+  granularity: CohortGranularity;
+  kind: CohortKind;
+  token: string;
+  cohort_start_ms: number;
+  period_index: number;
+  cohort_size: number | null;
+  active_count: number | null;
+  claiming_count: number | null;
+  active_rate: string | null;
+  claiming_rate: string | null;
+  partial_period: boolean;
+  suppressed: boolean;
+}
+
+export interface CohortRetentionData {
+  schema_version: string;
+  granularity: CohortGranularity;
+  token: string | null;
+  kind: CohortKind | null;
+  as_of_ms: number;
+  min_cohort_size: number;
+  periods: number;
+  cohorts: number;
+  rows: CohortRetentionRow[];
+}
+
+export interface CohortFunnelRow {
+  granularity: CohortGranularity;
+  token: string;
+  cohort_start_ms: number;
+  cohort_size: number | null;
+  streams_created: number | null;
+  streams_first_claimed: number | null;
+  streams_completed: number | null;
+  streams_cancelled: number | null;
+  streams_expired: number | null;
+  streams_active: number | null;
+  conversion_created_to_first_claim: string | null;
+  conversion_first_claim_to_completed: string | null;
+  completion_rate: string | null;
+  cancellation_rate: string | null;
+  median_time_to_first_claim_ms: string | null;
+  partial_period: boolean;
+  suppressed: boolean;
+}
+
+export interface CohortFunnelData {
+  schema_version: string;
+  granularity: CohortGranularity;
+  token: string | null;
+  as_of_ms: number;
+  min_cohort_size: number;
+  cohorts: number;
+  rows: CohortFunnelRow[];
+}
+
 /** Where a view's fold stopped. `seq` is authoritative; the ledger is the staleness key. */
 export interface Watermark {
   view: ViewName;
@@ -276,6 +394,8 @@ export interface StreamDim {
 export interface AnalyticsConfig {
   /** Bucket width for `accrual_buckets` and `rate_ladder`. */
   bucketMs: number;
+  /** Minimum cohort size before aggregate cohort metrics are suppressed. */
+  cohortMinSize: number;
   /** Refresh cadence for the worker. */
   refreshIntervalMs: number;
   /** Journal rows folded per transaction. */
@@ -288,24 +408,23 @@ export interface AnalyticsConfig {
   waitPollMs: number;
   /** Events/second the refresh must sustain (documented budget, asserted in tests). */
   throughputBudgetPerSecond: number;
-  /** Minimum cohort size for template analytics before returning a suppression marker. */
-  cohortMinSize: number;
 }
 
 export const DEFAULT_ANALYTICS_CONFIG: AnalyticsConfig = {
   bucketMs: 3_600_000,
+  cohortMinSize: 5,
   refreshIntervalMs: 1_000,
   batchSize: 500,
   sloMs: 30_000,
   maxWaitMs: 5_000,
   waitPollMs: 50,
   throughputBudgetPerSecond: 500,
-  cohortMinSize: 5,
 };
 
 export const ANALYTICS_ENV = {
   enabled: "ANALYTICS_ENABLED",
   bucketMs: "ANALYTICS_BUCKET_MS",
+  cohortMinSize: "ANALYTICS_COHORT_MIN_SIZE",
   refreshMs: "ANALYTICS_REFRESH_MS",
   batchSize: "ANALYTICS_BATCH_SIZE",
   sloMs: "ANALYTICS_SLO_MS",
@@ -314,7 +433,6 @@ export const ANALYTICS_ENV = {
   budgetEps: "ANALYTICS_THROUGHPUT_BUDGET_EPS",
   apiToken: "ANALYTICS_API_TOKEN",
   mutationRate: "ANALYTICS_MUTATION_RATE_PER_SEC",
-  cohortMinSize: "ANALYTICS_COHORT_MIN_SIZE",
 } as const;
 
 /**

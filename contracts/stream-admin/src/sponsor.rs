@@ -120,15 +120,26 @@ pub fn put_config(env: &Env, sponsor: &Address, cfg: &SponsorConfig) {
 }
 
 pub fn get_config(env: &Env, sponsor: &Address) -> Option<SponsorConfig> {
-    env.storage()
-        .persistent()
-        .get(&SponsorKey::SponsorConfig(sponsor.clone()))
+    let key = SponsorKey::SponsorConfig(sponsor.clone());
+    let found: Option<SponsorConfig> = env.storage().persistent().get(&key);
+    if found.is_some() {
+        // Extend on touch so an actively used sponsor never goes cold (#897).
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+    }
+    found
 }
 
 pub fn get_operator_key(env: &Env, sponsor: &Address) -> Option<BytesN<32>> {
-    env.storage()
-        .persistent()
-        .get(&SponsorKey::OperatorKey(sponsor.clone()))
+    let key = SponsorKey::OperatorKey(sponsor.clone());
+    let found: Option<BytesN<32>> = env.storage().persistent().get(&key);
+    if found.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+    }
+    found
 }
 
 pub fn put_operator_key(env: &Env, sponsor: &Address, key: &BytesN<32>) {
@@ -140,9 +151,14 @@ pub fn put_operator_key(env: &Env, sponsor: &Address, key: &BytesN<32>) {
 }
 
 pub fn get_beneficiary_key(env: &Env, beneficiary: &Address) -> Option<BytesN<32>> {
-    env.storage()
-        .persistent()
-        .get(&SponsorKey::BeneficiaryKey(beneficiary.clone()))
+    let key = SponsorKey::BeneficiaryKey(beneficiary.clone());
+    let found: Option<BytesN<32>> = env.storage().persistent().get(&key);
+    if found.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+    }
+    found
 }
 
 pub fn put_beneficiary_key(env: &Env, beneficiary: &Address, key: &BytesN<32>) {
@@ -154,7 +170,13 @@ pub fn put_beneficiary_key(env: &Env, beneficiary: &Address, key: &BytesN<32>) {
 }
 
 pub fn get_period(env: &Env, key: &SponsorKey) -> PeriodSpend {
-    env.storage().persistent().get(key).unwrap_or(PeriodSpend {
+    let found: Option<PeriodSpend> = env.storage().persistent().get(key);
+    if found.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(key, TTL_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+    }
+    found.unwrap_or(PeriodSpend {
         period_start: 0,
         spend: 0,
     })

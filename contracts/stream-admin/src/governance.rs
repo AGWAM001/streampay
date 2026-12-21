@@ -308,6 +308,11 @@ fn put_proposal(env: &Env, proposal: &Proposal) {
     env.storage()
         .persistent()
         .extend_ttl(&key, TTL_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+    // Keep the instance (signers, veto window, proposal count) as warm as
+    // the proposals that depend on it on every mutating touch (#897).
+    env.storage()
+        .instance()
+        .extend_ttl(TTL_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
 }
 
 /// Rejects a signer set that would not actually deliver two independent keys.
