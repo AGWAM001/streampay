@@ -3,6 +3,8 @@ import {
   createVerificationChallenge,
   verifySignatureChallenge,
   checkRateLimit,
+  authenticateNotificationRequest,
+  resolveAuditSource,
   defaultSubscriptionStore,
   defaultDispatcher,
   issuePhoneVerificationCode,
@@ -20,15 +22,10 @@ import {
   type StreamEventType,
   type NotificationDigestOption,
   type QuietHoursConfig,
+  type SubscriptionStatus,
   type StreamEvent,
 } from "@/lib/notifications";
 
-/**
- * Every mutating notification action requires the same signed-challenge
- * proof of address ownership as `subscribe`. A bare address or
- * subscription id is not authorization. Returns an error response, or
- * null when the caller is authenticated for `address`.
- */
 function requireAddressAuth(body: {
   address?: string;
   challengeText?: string;
@@ -49,6 +46,37 @@ function requireAddressAuth(body: {
       { error: `Address verification failed: ${verification.reason}` },
       { status: 401 }
     );
+  }
+  return null;
+}
+
+function validateChannelConfig(
+  channel: NotificationChannelType,
+  config: SubscriptionConfig
+): string | null {
+  if (channel === "webhook") {
+    if (!config.webhook?.url || !config.webhook.url.startsWith("http")) {
+      return "Invalid webhook URL.";
+    }
+  } else if (channel === "email") {
+    if (!config.email?.email || !config.email.email.includes("@")) {
+      return "Invalid destination email address.";
+    }
+  } else if (channel === "telegram") {
+    if (!config.telegram?.chatId) {
+      return "Invalid Telegram chatId.";
+    }
+  } else if (channel === "sms") {
+    if (!config.sms?.phoneNumber || !isValidE164Phone(config.sms.phoneNumber)) {
+      return "Invalid E.164 phone number (e.g. +15551234567).";
+    }
+  } else if (channel === "web_push") {
+    const pushCheck = config.web_push
+      ? validateWebPushKeys(config.web_push)
+      : { valid: false, reason: "Missing Web Push config." };
+    if (!pushCheck.valid) {
+      return pushCheck.reason ?? "Invalid Web Push configuration.";
+    }
   }
   return null;
 }
@@ -100,6 +128,119 @@ function parseDigestFields(
   return { ok: true, ...out };
 }
 
+interface UpdateBody {
+  id?: string;
+  subscriptionId?: string;
+  address?: string;
+  challengeText?: string;
+  signature?: string;
+  channel?: NotificationChannelType;
+  config?: SubscriptionConfig;
+  webhookSecret?: string;
+  newSecret?: string;
+  secret?: string;
+  eventTypes?: StreamEventType[];
+  digest?: NotificationDigestOption;
+  status?: SubscriptionStatus;
+}
+
+async function handleUpdate(req: Request, body: UpdateBody) {
+  const id = body.id ?? body.subscriptionId;
+  const address = body.address;
+  const source = resolveAuditSource(req);
+
+  if (!id || !address) {
+    return NextResponse.json(
+      { error: "Missing subscription id or address." },
+      { status: 400 }
+    );
+  }
+
+  if (!checkRateLimit(`mut:${address}`, 30, 900)) {
+    return NextResponse.json(
+      { error: "Too many notification update requests. Please try again later." },
+      { status: 429 }
+    );
+  }
+
+  const auth = authenticateNotificationRequest(req, address, body);
+  if (!auth.valid) {
+    if (checkRateLimit(`rej:${address}`, 20, 900)) {
+      await defaultSubscriptionStore.recordRejectedAttempt({
+        address,
+        action: "update",
+        subscriptionId: id,
+        source,
+        actorProofType: auth.actorProofType,
+        reason: auth.reason ?? "Address verification failed.",
+      });
+    }
+    return NextResponse.json(
+      { error: `Address verification failed: ${auth.reason}` },
+      { status: 401 }
+    );
+  }
+
+  const rotatedSecret = body.webhookSecret ?? body.newSecret ?? body.secret;
+
+  if (body.config !== undefined) {
+    const channelToValidate = body.channel ?? (
+      body.config.email ? "email" : body.config.telegram ? "telegram" : "webhook"
+    );
+    const isSecretOnlyWebhookPatch =
+      channelToValidate === "webhook" &&
+      !body.config.webhook?.url &&
+      body.config.webhook?.secret !== undefined;
+    if (!isSecretOnlyWebhookPatch) {
+      const configError = validateChannelConfig(channelToValidate, body.config);
+      if (configError) {
+        return NextResponse.json({ error: configError }, { status: 400 });
+      }
+    }
+  }
+
+  if (rotatedSecret !== undefined && typeof rotatedSecret !== "string") {
+    return NextResponse.json({ error: "Invalid webhook secret." }, { status: 400 });
+  }
+
+  if (rotatedSecret !== undefined) {
+    const existingSubs = await defaultSubscriptionStore.getSubscriptionsForAddress(address);
+    const targetSub = existingSubs.find((s) => s.id === id);
+    if (targetSub && (body.channel ?? targetSub.channel) !== "webhook") {
+      return NextResponse.json(
+        { error: "Secret rotation is only supported for webhook subscriptions." },
+        { status: 400 }
+      );
+    }
+  }
+
+  const subscription = await defaultSubscriptionStore.updateSubscription(
+    id,
+    address,
+    {
+      channel: body.channel,
+      config: body.config,
+      webhookSecret: rotatedSecret,
+      eventTypes: body.eventTypes,
+      digest: body.digest,
+      status: body.status,
+    },
+    {
+      actorProofType: auth.actorProofType,
+      source,
+    }
+  );
+
+  if (!subscription) {
+    return NextResponse.json(
+      { error: "Subscription not found or unauthorized" },
+      { status: 404 }
+    );
+  }
+
+  return NextResponse.json({ subscription, authToken: auth.authToken });
+}
+
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const address = searchParams.get("address");
@@ -134,6 +275,40 @@ export async function POST(req: Request) {
       return NextResponse.json({ challenge });
     }
 
+    if (action === "verify") {
+      const { address, challengeText, signature } = body as {
+        address?: string;
+        challengeText?: string;
+        signature?: string;
+      };
+      if (!address || !challengeText || !signature) {
+        return NextResponse.json(
+          { error: "Missing address or signature verification data." },
+          { status: 400 }
+        );
+      }
+      if (!checkRateLimit(`mut:${address}`, 30, 900)) {
+        return NextResponse.json(
+          { error: "Too many verification requests. Please try again later." },
+          { status: 429 }
+        );
+      }
+      const auth = authenticateNotificationRequest(req, address, { challengeText, signature });
+      if (!auth.valid) {
+        return NextResponse.json(
+          { error: `Address verification failed: ${auth.reason}` },
+          { status: 401 }
+        );
+      }
+      if (!auth.authToken) {
+        return NextResponse.json(
+          { error: "Notification session tokens are disabled (NOTIFICATION_AUTH_SECRET is not configured)." },
+          { status: 503 }
+        );
+      }
+      return NextResponse.json({ verified: true, authToken: auth.authToken });
+    }
+
     if (action === "subscribe") {
       const {
         address,
@@ -146,8 +321,8 @@ export async function POST(req: Request) {
         quietHours,
       } = body as {
         address: string;
-        challengeText: string;
-        signature: string;
+        challengeText?: string;
+        signature?: string;
         channel: NotificationChannelType;
         config: SubscriptionConfig;
         eventTypes: StreamEventType[];
@@ -155,7 +330,9 @@ export async function POST(req: Request) {
         quietHours?: QuietHoursConfig;
       };
 
-      if (!address || !challengeText || !signature || !channel || !config) {
+      const source = resolveAuditSource(req);
+
+      if (!address || !channel || !config) {
         return NextResponse.json(
           { error: "Missing required subscription parameters or signature verification data." },
           { status: 400 }
@@ -170,42 +347,35 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: EMAIL_ONLY_SCHEDULE_ERROR }, { status: 400 });
       }
 
-      // 1. Verify ed25519 signature & unexpired challenge
-      const verification = verifySignatureChallenge(challengeText, signature, address);
-      if (!verification.valid) {
+      if (!checkRateLimit(`mut:${address}`, 30, 900)) {
         return NextResponse.json(
-          { error: `Address verification failed: ${verification.reason}` },
+          { error: "Too many subscription requests. Please try again later." },
+          { status: 429 }
+        );
+      }
+
+      // 1. Verify ed25519 signature & unexpired challenge (or valid session token)
+      const auth = authenticateNotificationRequest(req, address, { challengeText, signature });
+      if (!auth.valid) {
+        if (checkRateLimit(`rej:${address}`, 20, 900)) {
+          await defaultSubscriptionStore.recordRejectedAttempt({
+            address,
+            action: "subscribe",
+            source,
+            actorProofType: auth.actorProofType,
+            reason: auth.reason ?? "Address verification failed.",
+          });
+        }
+        return NextResponse.json(
+          { error: `Address verification failed: ${auth.reason}` },
           { status: 401 }
         );
       }
 
       // 2. Validate channel config
-      if (channel === "webhook") {
-        if (!config.webhook?.url || !config.webhook.url.startsWith("http")) {
-          return NextResponse.json({ error: "Invalid webhook URL." }, { status: 400 });
-        }
-      } else if (channel === "email") {
-        if (!config.email?.email || !config.email.email.includes("@")) {
-          return NextResponse.json({ error: "Invalid destination email address." }, { status: 400 });
-        }
-      } else if (channel === "telegram") {
-        if (!config.telegram?.chatId) {
-          return NextResponse.json({ error: "Invalid Telegram chatId." }, { status: 400 });
-        }
-      } else if (channel === "sms") {
-        if (!config.sms?.phoneNumber || !isValidE164Phone(config.sms.phoneNumber)) {
-          return NextResponse.json(
-            { error: "Invalid E.164 phone number (e.g. +15551234567)." },
-            { status: 400 }
-          );
-        }
-      } else if (channel === "web_push") {
-        const pushCheck = config.web_push
-          ? validateWebPushKeys(config.web_push)
-          : { valid: false, reason: "Missing Web Push config." };
-        if (!pushCheck.valid) {
-          return NextResponse.json({ error: pushCheck.reason }, { status: 400 });
-        }
+      const configError = validateChannelConfig(channel, config);
+      if (configError) {
+        return NextResponse.json({ error: configError }, { status: 400 });
       }
 
       const destinationVerified =
@@ -214,21 +384,31 @@ export async function POST(req: Request) {
           : true;
 
       // 3. Register subscription
-      const subscription = await defaultSubscriptionStore.addSubscription({
-        address,
-        channel,
-        config,
-        eventTypes: eventTypes || ["claim", "liveness", "cancel"],
-        digest: digestFields.digest ?? (digest || "instant"),
-        destinationVerified,
-        quietHours,
-        ...(typeof digestFields.timeZone === "string" ? { timeZone: digestFields.timeZone } : {}),
-        ...(digestFields.digestHourLocal !== undefined
-          ? { digestHourLocal: digestFields.digestHourLocal }
-          : {}),
-      });
+      const subscription = await defaultSubscriptionStore.addSubscription(
+        {
+          address,
+          channel,
+          config,
+          eventTypes: eventTypes || ["claim", "liveness", "cancel"],
+          digest: digestFields.digest ?? (digest || "instant"),
+          destinationVerified,
+          quietHours,
+          ...(typeof digestFields.timeZone === "string" ? { timeZone: digestFields.timeZone } : {}),
+          ...(digestFields.digestHourLocal !== undefined
+            ? { digestHourLocal: digestFields.digestHourLocal }
+            : {}),
+        },
+        {
+          actorProofType: auth.actorProofType,
+          source,
+        }
+      );
 
-      return NextResponse.json({ subscription });
+      return NextResponse.json({ subscription, authToken: auth.authToken });
+    }
+
+    if (action === "update" || action === "rotate_secret") {
+      return handleUpdate(req, body);
     }
 
     if (action === "verify_phone_request") {
@@ -375,37 +555,44 @@ export async function POST(req: Request) {
   }
 }
 
-/**
- * Updates a subscription's digest schedule:
- * `{ id, address, challengeText, signature, digest?, timeZone?, digestHourLocal? }`.
- *
- * Authenticated like `subscribe`: the caller signs a fresh challenge (from
- * `action: "challenge"`) with the wallet for `address`, which proves they
- * control it, and the subscription must belong to that address. The challenge
- * nonce is single-use, so a captured request cannot be replayed.
- *
- * `timeZone: null` or `digest: "instant"` removes the schedule; anything still
- * buffered for it is delivered straight away (and retried by the digest
- * ticker if that delivery fails) rather than left stranded.
- */
 export async function PATCH(req: Request) {
   try {
     const body = (await req.json()) as Record<string, unknown>;
-    const { id, address, challengeText, signature } = body;
+    const hasScheduleFields =
+      body.timeZone !== undefined || body.digestHourLocal !== undefined;
+    if (!hasScheduleFields) {
+      return handleUpdate(req, body as UpdateBody);
+    }
+
+    const { id, address } = body;
     if (typeof id !== "string" || typeof address !== "string" || !id || !address) {
       return NextResponse.json({ error: "Missing id or address parameter" }, { status: 400 });
     }
-
-    if (typeof challengeText !== "string" || typeof signature !== "string" || !challengeText || !signature) {
+    if (!checkRateLimit(`mut:${address}`, 30, 900)) {
       return NextResponse.json(
-        { error: "Authentication required: sign a challenge for this address (challengeText, signature)." },
-        { status: 401 }
+        { error: "Too many notification update requests. Please try again later." },
+        { status: 429 }
       );
     }
-    const verification = verifySignatureChallenge(challengeText, signature, address);
-    if (!verification.valid) {
+    const source = resolveAuditSource(req);
+    const auth = authenticateNotificationRequest(
+      req,
+      address,
+      body as { challengeText?: string; signature?: string }
+    );
+    if (!auth.valid) {
+      if (checkRateLimit(`rej:${address}`, 20, 900)) {
+        await defaultSubscriptionStore.recordRejectedAttempt({
+          address,
+          action: "update",
+          subscriptionId: id,
+          source,
+          actorProofType: auth.actorProofType,
+          reason: auth.reason ?? "Address verification failed.",
+        });
+      }
       return NextResponse.json(
-        { error: `Address verification failed: ${verification.reason}` },
+        { error: `Address verification failed: ${auth.reason}` },
         { status: 401 }
       );
     }
@@ -439,7 +626,6 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "Subscription not found or unauthorized" }, { status: 404 });
     }
 
-    // Schedule removed: deliver anything still buffered now instead of stranding it.
     let pendingDigest: string | undefined;
     if (subscription.nextDigestAt === undefined) {
       pendingDigest = await defaultDispatcher.flushPendingDigest(id);
@@ -450,11 +636,12 @@ export async function PATCH(req: Request) {
 
     return NextResponse.json({
       subscription,
+      authToken: auth.authToken,
       ...(pendingDigest && pendingDigest !== "empty" ? { pendingDigest } : {}),
     });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Internal error" },
+      { error: err instanceof Error ? err.message : "Internal server error" },
       { status: 500 }
     );
   }
@@ -465,6 +652,7 @@ export async function DELETE(req: Request) {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");
     const address = searchParams.get("address");
+    const source = resolveAuditSource(req);
 
     if (!id || !address) {
       return NextResponse.json(
@@ -472,11 +660,40 @@ export async function DELETE(req: Request) {
         { status: 400 }
       );
     }
-    const body = await req.json().catch(() => ({}));
-    const authError = requireAddressAuth({ ...body, address });
-    if (authError) return authError;
+    const body = (await req.json().catch(() => ({}))) as {
+      challengeText?: string;
+      signature?: string;
+    };
 
-    const removed = await defaultSubscriptionStore.removeSubscription(id, address);
+    if (!checkRateLimit(`mut:${address}`, 30, 900)) {
+      return NextResponse.json(
+        { error: "Too many delete requests. Please try again later." },
+        { status: 429 }
+      );
+    }
+
+    const auth = authenticateNotificationRequest(req, address, body);
+    if (!auth.valid) {
+      if (checkRateLimit(`rej:${address}`, 20, 900)) {
+        await defaultSubscriptionStore.recordRejectedAttempt({
+          address,
+          action: "unsubscribe",
+          subscriptionId: id,
+          source,
+          actorProofType: auth.actorProofType,
+          reason: auth.reason ?? "Address verification failed.",
+        });
+      }
+      return NextResponse.json(
+        { error: `Address verification failed: ${auth.reason}` },
+        { status: 401 }
+      );
+    }
+
+    const removed = await defaultSubscriptionStore.removeSubscription(id, address, {
+      actorProofType: auth.actorProofType,
+      source,
+    });
     if (!removed) {
       return NextResponse.json(
         { error: "Subscription not found or unauthorized" },

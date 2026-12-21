@@ -615,4 +615,80 @@ describe("NotificationsSettingsPage", () => {
     assert.equal(sent.timeZone, "America/New_York");
     assert.equal(sent.digestHourLocal, 18);
   });
+
+  it("renders authenticated audit history timeline including masked destination", async () => {
+    setMockFreighter({
+      connected: true,
+      address: TEST_ADDR,
+      signedMessage: "valid_sig",
+    });
+
+    mockRoute(async (url, init) => {
+      if (url === "/api/notifications" && init?.method === "POST") {
+        const body = JSON.parse(init.body as string);
+        if (body.action === "challenge") {
+          return jsonResponse({ challenge: { message: "msg_audit" } });
+        }
+        if (body.action === "verify") {
+          return jsonResponse({ verified: true, authToken: "tok_audit_1" });
+        }
+      }
+      if (url.startsWith("/api/notifications/history?")) {
+        return jsonResponse({
+          entries: [
+            {
+              id: "aud_1",
+              sequence: 2,
+              address: TEST_ADDR,
+              timestamp: 1700000100,
+              action: "update",
+              outcome: "applied",
+              actorProofType: "signature_challenge",
+              source: "UI",
+              destinationMasked: "al***@example.com",
+              changes: [{ field: "digest", before: "instant", after: "daily_digest" }],
+            },
+            {
+              id: "aud_0",
+              sequence: 1,
+              address: TEST_ADDR,
+              timestamp: 1700000000,
+              action: "subscribe",
+              outcome: "applied",
+              actorProofType: "signature_challenge",
+              source: "UI",
+              destinationMasked: "al***@example.com",
+              changes: [{ field: "channel", before: null, after: "email" }],
+            },
+          ],
+          total: 2,
+          page: 1,
+          pageSize: 10,
+          totalPages: 1,
+          hasMore: false,
+          prunedCount: 0,
+        });
+      }
+      return null;
+    });
+
+    await renderPage();
+
+    const signBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Sign Verification Challenge")
+    );
+    assert.ok(signBtn);
+    await act(async () => {
+      fireClick(signBtn!);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    assert.ok(container.textContent?.includes("Preference Change Audit History"));
+    assert.ok(container.textContent?.includes("al***@example.com"));
+    assert.ok(container.textContent?.includes("daily_digest"));
+    assert.ok(container.textContent?.includes("#2 update"));
+    assert.ok(container.textContent?.includes("#1 subscribe"));
+  });
 });

@@ -3,6 +3,7 @@ export * from "./notifiers.ts";
 export * from "./dispatcher.ts";
 export * from "./store.ts";
 export * from "./challenge.ts";
+export * from "./auth.ts";
 export * from "./destination-verify.ts";
 export * from "./quiet-hours.ts";
 export * from "./digest-schedule.ts";

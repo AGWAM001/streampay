@@ -164,3 +164,52 @@ export interface ChallengeMessage {
   expiresAt: number;
   message: string;
 }
+
+export type AuditActorProofType = "signature_challenge" | "none";
+
+export type AuditSource = "UI" | "API";
+
+export type AuditActionType =
+  | "subscribe"
+  | "unsubscribe"
+  | "update"
+  | "status_change";
+
+export type AuditOutcome = "applied" | "rejected" | "no_op";
+
+export interface AuditFieldChange {
+  readonly field: string;
+  readonly before: unknown;
+  readonly after: unknown;
+}
+
+export interface NotificationAuditEntry {
+  readonly id: string;
+  readonly sequence: number;
+  readonly address: string;
+  readonly subscriptionId?: string;
+  readonly timestamp: number;
+  readonly action: AuditActionType;
+  readonly outcome: AuditOutcome;
+  readonly actorProofType: AuditActorProofType;
+  readonly source: AuditSource;
+  readonly destinationMasked?: string;
+  readonly changes: readonly AuditFieldChange[];
+  readonly reason?: string;
+}
+
+export interface AuditContext {
+  actorProofType?: AuditActorProofType;
+  source?: AuditSource;
+  reason?: string;
+}
+
+export interface AuditHistoryPage {
+  entries: NotificationAuditEntry[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasMore: boolean;
+  prunedCount: number;
+}

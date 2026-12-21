@@ -11,6 +11,8 @@ import type {
   NotificationChannelType,
   StreamEventType,
   NotificationDigestOption,
+  NotificationAuditEntry,
+  SubscriptionStatus,
 } from "@/lib/notifications/types";
 
 const subscribeNoop = () => () => {};
@@ -52,10 +54,18 @@ export default function NotificationsSettingsPage() {
   const [address, setAddress] = useState<string | null>(null);
   const [challengeText, setChallengeText] = useState<string | null>(null);
   const [signature, setSignature] = useState<string | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(null);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
+  const [auditEntries, setAuditEntries] = useState<NotificationAuditEntry[]>([]);
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditTotalPages, setAuditTotalPages] = useState(1);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditPrunedCount, setAuditPrunedCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+  const [rotatingSubId, setRotatingSubId] = useState<string | null>(null);
+  const [rotatedSecret, setRotatedSecret] = useState("");
 
   // Form states
   const [channel, setChannel] = useState<NotificationChannelType>("webhook");
@@ -86,6 +96,24 @@ export default function NotificationsSettingsPage() {
   const timeZone = timeZoneChoice ?? browserTimeZone;
   const [digestHourLocal, setDigestHourLocal] = useState(9);
 
+  const buildAuthHeaders = useCallback(
+    (token: string | null, challenge: string | null, sig: string | null): Record<string, string> => {
+      const headers: Record<string, string> = {};
+      if (token) {
+        headers["Authorization"] = `Bearer ${token}`;
+      } else if (challenge && sig) {
+        const encoded =
+          typeof Buffer !== "undefined"
+            ? Buffer.from(challenge, "utf8").toString("base64")
+            : btoa(challenge);
+        headers["x-challenge-b64"] = encoded;
+        headers["x-signature"] = sig;
+      }
+      return headers;
+    },
+    []
+  );
+
   const loadSubscriptions = useCallback(async (addr: string) => {
     try {
       const res = await fetch(`/api/notifications?address=${addr}`);
@@ -97,6 +125,37 @@ export default function NotificationsSettingsPage() {
       // Ignore network errors on background poll
     }
   }, []);
+
+  const loadAuditHistory = useCallback(
+    async (
+      addr: string,
+      token: string | null,
+      challenge: string | null,
+      sig: string | null,
+      page = 1
+    ) => {
+      if (!token && (!challenge || !sig)) return;
+      try {
+        const res = await fetch(
+          `/api/notifications/history?address=${encodeURIComponent(addr)}&page=${page}&pageSize=10`,
+          { headers: buildAuthHeaders(token, challenge, sig) }
+        );
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.entries)) {
+            setAuditEntries(data.entries);
+            setAuditPage(data.page ?? page);
+            setAuditTotalPages(data.totalPages ?? 1);
+            setAuditTotal(data.total ?? data.entries.length);
+            setAuditPrunedCount(data.prunedCount ?? 0);
+          }
+        }
+      } catch {
+        // Ignore network errors on background poll
+      }
+    },
+    [buildAuthHeaders]
+  );
 
   useEffect(() => {
     void (async () => {
@@ -216,7 +275,32 @@ export default function NotificationsSettingsPage() {
       }
 
       setSignature(sigStr);
+
+      let resolvedToken: string | null = null;
+      try {
+        const verifyRes = await fetch("/api/notifications", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "verify",
+            address,
+            challengeText: challenge,
+            signature: sigStr,
+          }),
+        });
+        if (verifyRes.ok) {
+          const verifyData = await verifyRes.json();
+          if (verifyData?.authToken) {
+            resolvedToken = verifyData.authToken;
+            setAuthToken(resolvedToken);
+          }
+        }
+      } catch {
+        // Fallback to raw challenge/signature when verify endpoint is not mocked
+      }
+
       setStatusMsg("✓ Address ownership verified with ed25519 signature!");
+      void loadAuditHistory(address, resolvedToken, challenge, sigStr, 1);
     } catch (e) {
       setErrorMsg(`Signature failed: ${String(e)}`);
     } finally {
@@ -230,7 +314,7 @@ export default function NotificationsSettingsPage() {
       setErrorMsg("Please connect your wallet first.");
       return;
     }
-    if (!challengeText || !signature) {
+    if (!authToken && (!challengeText || !signature)) {
       setErrorMsg("Please sign the address verification challenge before subscribing.");
       return;
     }
@@ -252,7 +336,10 @@ export default function NotificationsSettingsPage() {
     try {
       const res = await fetch("/api/notifications", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...buildAuthHeaders(authToken, challengeText, signature),
+        },
         body: JSON.stringify({
           action: "subscribe",
           address,
@@ -278,17 +365,64 @@ export default function NotificationsSettingsPage() {
       if (!res.ok) {
         setErrorMsg(data.error || "Subscription registration failed.");
       } else {
+        const nextToken = data.authToken ?? authToken;
+        if (data.authToken) setAuthToken(data.authToken);
         setStatusMsg("✓ Subscription registered successfully!");
         setWebhookUrl("");
         setWebhookSecret("");
         setEmailAddress("");
         setTelegramChatId("");
         await loadSubscriptions(address);
+        await loadAuditHistory(address, nextToken, challengeText, signature, 1);
       }
     } catch (err) {
       setErrorMsg(`Subscription error: ${String(err)}`);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleUpdateSubscription(
+    id: string,
+    patch: { digest?: NotificationDigestOption; status?: SubscriptionStatus; webhookSecret?: string }
+  ) {
+    if (!address) return;
+    setErrorMsg("");
+    try {
+      const res = await fetch("/api/notifications", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...buildAuthHeaders(authToken, challengeText, signature),
+        },
+        body: JSON.stringify({
+          id,
+          address,
+          challengeText,
+          signature,
+          ...patch,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || "Failed to update subscription.");
+        return;
+      }
+      const nextToken = data.authToken ?? authToken;
+      if (data.authToken) setAuthToken(data.authToken);
+      setStatusMsg(
+        patch.webhookSecret !== undefined
+          ? "✓ Webhook HMAC secret rotated."
+          : "✓ Subscription preferences updated."
+      );
+      if (patch.webhookSecret !== undefined) {
+        setRotatingSubId(null);
+        setRotatedSecret("");
+      }
+      await loadSubscriptions(address);
+      await loadAuditHistory(address, nextToken, challengeText, signature, 1);
+    } catch (err) {
+      setErrorMsg(`Update failed: ${String(err)}`);
     }
   }
 
@@ -299,12 +433,19 @@ export default function NotificationsSettingsPage() {
     try {
       const res = await fetch(`/api/notifications?id=${id}&address=${address}`, {
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...buildAuthHeaders(authToken, challengeText, signature),
+        },
         body: JSON.stringify(auth),
       });
       if (res.ok) {
         setStatusMsg("Subscription removed.");
         await loadSubscriptions(address);
+        await loadAuditHistory(address, authToken, challengeText, signature, 1);
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setErrorMsg(data.error || "Delete failed.");
       }
     } catch (err) {
       setErrorMsg(`Delete failed: ${String(err)}`);
@@ -792,7 +933,98 @@ export default function NotificationsSettingsPage() {
                   ) : null}
                 </div>
 
-                <div style={{ display: "flex", gap: 8 }}>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                  {signature ? (
+                    <>
+                      <select
+                        // i18n-ignore: notifications audit UI labels
+                        aria-label="Subscription digest frequency"
+                        value={sub.digest ?? "instant"}
+                        onChange={(e) =>
+                          handleUpdateSubscription(sub.id, {
+                            digest: e.target.value as NotificationDigestOption,
+                          })
+                        }
+                        style={{ width: "auto", margin: 0, padding: "5px 8px", fontSize: 12 }}
+                      >
+                        <option value="instant">
+                          {/* // i18n-ignore: notifications audit UI labels */}
+                          Instant
+                        </option>
+                        <option value="daily_digest">
+                          {/* // i18n-ignore: notifications audit UI labels */}
+                          Daily Digest
+                        </option>
+                      </select>
+                      <button
+                        type="button"
+                        className="page-btn"
+                        style={{ margin: 0, padding: "6px 12px" }}
+                        onClick={() =>
+                          handleUpdateSubscription(sub.id, {
+                            status: sub.status === "active" ? "paused" : "active",
+                          })
+                        }
+                      >
+                        {sub.status === "active" ? "Pause" : "Resume"}
+                      </button>
+                      {sub.channel === "webhook" ? (
+                        rotatingSubId === sub.id ? (
+                          <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                            <input
+                              type="password"
+                              // i18n-ignore: notifications audit UI labels
+                              aria-label="New webhook HMAC secret"
+                              // i18n-ignore: notifications audit UI labels
+                              placeholder="New HMAC secret"
+                              value={rotatedSecret}
+                              onChange={(e) => setRotatedSecret(e.target.value)}
+                              style={{ width: 150, margin: 0, padding: "4px 8px", fontSize: 12 }}
+                            />
+                            <button
+                              type="button"
+                              className="page-btn"
+                              style={{ margin: 0, padding: "6px 10px" }}
+                              disabled={!rotatedSecret.trim()}
+                              onClick={() =>
+                                handleUpdateSubscription(sub.id, {
+                                  webhookSecret: rotatedSecret.trim(),
+                                })
+                              }
+                            >
+                              {/* // i18n-ignore: notifications audit UI labels */}
+                              Save Secret
+                            </button>
+                            <button
+                              type="button"
+                              className="page-btn"
+                              style={{ margin: 0, padding: "6px 10px" }}
+                              onClick={() => {
+                                setRotatingSubId(null);
+                                setRotatedSecret("");
+                              }}
+                            >
+                              {/* // i18n-ignore: notifications audit UI labels */}
+                              Cancel
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="page-btn"
+                            style={{ margin: 0, padding: "6px 12px" }}
+                            onClick={() => {
+                              setRotatingSubId(sub.id);
+                              setRotatedSecret("");
+                            }}
+                          >
+                            {/* // i18n-ignore: notifications audit UI labels */}
+                            Rotate Secret
+                          </button>
+                        )
+                      ) : null}
+                    </>
+                  ) : null}
                   <button
                     type="button"
                     className="page-btn"
@@ -810,6 +1042,152 @@ export default function NotificationsSettingsPage() {
                 </div>
               </div>
             ))}
+          </div>
+        )}
+      </section>
+
+      {/* Preference Change Audit History Timeline */}
+      <section
+        style={{ marginBottom: 32 }}
+        // i18n-ignore: notifications audit UI labels
+        aria-label="Preference Change Audit History"
+      >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+          <h2 style={{ fontSize: 18, margin: 0 }}>
+            {/* // i18n-ignore: notifications audit UI labels */}
+            Preference Change Audit History
+          </h2>
+          {auditTotal > 0 ? (
+            <span className="muted" style={{ fontSize: 12 }}>
+              {/* // i18n-ignore: notifications audit UI labels */}
+              {auditTotal} recorded {auditTotal === 1 ? "entry" : "entries"} (append-only, last 200 kept)
+              {auditPrunedCount > 0 ? ` · ${auditPrunedCount} oldest pruned` : ""}
+            </span>
+          ) : null}
+        </div>
+
+        {!address ? (
+          <div className="card" style={{ padding: "20px 16px" }}>
+            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+              {/* // i18n-ignore: notifications audit UI labels */}
+              Connect your wallet to view preference change history.
+            </p>
+          </div>
+        ) : !signature && !authToken ? (
+          <div className="card" style={{ padding: "20px 16px" }}>
+            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+              {/* // i18n-ignore: notifications audit UI labels */}
+              Sign the verification challenge above to view your authenticated preference change history.
+            </p>
+          </div>
+        ) : auditEntries.length === 0 ? (
+          <div className="card" style={{ padding: "20px 16px" }}>
+            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+              {/* // i18n-ignore: notifications audit UI labels */}
+              No preference changes recorded for this address yet.
+            </p>
+          </div>
+        ) : (
+          <div className="card" style={{ padding: "16px" }}>
+            <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 12 }}>
+              {auditEntries.map((entry) => (
+                <li
+                  key={entry.id}
+                  style={{
+                    borderLeft: "2px solid var(--accent-border)",
+                    paddingLeft: 12,
+                    paddingBottom: 8,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <span className="mono" style={{ fontWeight: 700, fontSize: 13 }}>
+                        #{entry.sequence} {entry.action}
+                      </span>
+                      <span
+                        className="status-badge"
+                        style={{
+                          background:
+                            entry.outcome === "applied"
+                              ? "var(--status-success-subtle)"
+                              : entry.outcome === "rejected"
+                              ? "var(--status-danger-subtle)"
+                              : "var(--surface-subtle)",
+                          color:
+                            entry.outcome === "applied"
+                              ? "var(--green)"
+                              : entry.outcome === "rejected"
+                              ? "var(--red)"
+                              : "var(--muted)",
+                        }}
+                      >
+                        {entry.outcome}
+                      </span>
+                      <span className="badge-pill" style={{ background: "var(--surface-subtle)", color: "var(--text)" }}>
+                        {entry.source} · {entry.actorProofType}
+                      </span>
+                    </div>
+                    <time className="mono muted" style={{ fontSize: 12 }}>
+                      {new Date(entry.timestamp * 1000).toISOString()}
+                    </time>
+                  </div>
+
+                  {entry.destinationMasked ? (
+                    <div className="mono muted" style={{ fontSize: 12, marginTop: 4 }}>
+                      {/* // i18n-ignore: notifications audit UI labels */}
+                      Destination: {entry.destinationMasked}
+                    </div>
+                  ) : null}
+
+                  {entry.changes.length > 0 ? (
+                    <ul style={{ margin: "6px 0 0 0", paddingLeft: 18, fontSize: 12 }}>
+                      {entry.changes.map((c, idx) => (
+                        <li key={`${entry.id}-${c.field}-${idx}`} className="mono">
+                          <strong>{c.field}</strong>: {JSON.stringify(c.before)} → {JSON.stringify(c.after)}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+
+                  {entry.reason ? (
+                    <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                      {entry.reason}
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+            </ol>
+
+            {auditTotalPages > 1 ? (
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 14 }}>
+                <button
+                  type="button"
+                  className="page-btn"
+                  disabled={auditPage <= 1}
+                  onClick={() =>
+                    loadAuditHistory(address, authToken, challengeText, signature, auditPage - 1)
+                  }
+                >
+                  {/* // i18n-ignore: notifications audit UI labels */}
+                  Previous
+                </button>
+                <span className="muted" style={{ fontSize: 12 }}>
+                  {/* // i18n-ignore: notifications audit UI labels */}
+                  Page {auditPage} of {auditTotalPages}
+                </span>
+                <button
+                  type="button"
+                  className="page-btn"
+                  disabled={auditPage >= auditTotalPages}
+                  onClick={() =>
+                    loadAuditHistory(address, authToken, challengeText, signature, auditPage + 1)
+                  }
+                >
+                  {/* // i18n-ignore: notifications audit UI labels */}
+                  Next
+                </button>
+              </div>
+            ) : null}
           </div>
         )}
       </section>

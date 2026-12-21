@@ -5,12 +5,17 @@ import {
   createVerificationChallenge,
   verifySignatureChallenge,
   checkRateLimit,
+  issueAuthSessionToken,
+  verifyAuthSessionToken,
 } from "./challenge.ts";
+import { resolveAuditSource } from "./auth.ts";
 import {
   SubscriptionStore,
   DIGEST_BUFFER_MAX_EVENTS,
   DIGEST_EVENT_MAX_AGE_MS,
   DIGEST_RETRY_BASE_MS,
+  AUDIT_RETENTION_CAP_PER_ADDRESS,
+  maskEmailLocalPart,
 } from "./store.ts";
 import {
   WebhookNotifier,
@@ -107,6 +112,47 @@ describe("Notifications System", () => {
       // 4th attempt should be blocked
       assert.equal(checkRateLimit(testAddr, 3, 60), false);
     });
+
+    it("fails closed for session tokens when NOTIFICATION_AUTH_SECRET is missing", () => {
+      const prev = process.env.NOTIFICATION_AUTH_SECRET;
+      try {
+        delete process.env.NOTIFICATION_AUTH_SECRET;
+        assert.throws(
+          () => issueAuthSessionToken("GBZ...TEST"),
+          /NOTIFICATION_AUTH_SECRET/
+        );
+        const verifyRes = verifyAuthSessionToken("abc.def", "GBZ...TEST");
+        assert.equal(verifyRes.valid, false);
+
+        process.env.NOTIFICATION_AUTH_SECRET = "configured-test-secret";
+        const token = issueAuthSessionToken("GBZ...TEST");
+        assert.equal(verifyAuthSessionToken(token, "GBZ...TEST").valid, true);
+
+        // Removing the secret afterwards also fails closed
+        delete process.env.NOTIFICATION_AUTH_SECRET;
+        assert.equal(verifyAuthSessionToken(token, "GBZ...TEST").valid, false);
+      } finally {
+        if (prev !== undefined) process.env.NOTIFICATION_AUTH_SECRET = prev;
+        else delete process.env.NOTIFICATION_AUTH_SECRET;
+      }
+    });
+
+    it("derives audit source server-side and ignores caller spoofing", () => {
+      const spoofedReq = new Request("http://localhost:3000/api/notifications", {
+        method: "POST",
+        headers: { "x-streampay-source": "UI" },
+      });
+      assert.equal(resolveAuditSource(spoofedReq), "API");
+
+      const browserUiReq = new Request("http://localhost:3000/api/notifications", {
+        method: "POST",
+        headers: {
+          "sec-fetch-site": "same-origin",
+          "sec-fetch-mode": "cors",
+        },
+      });
+      assert.equal(resolveAuditSource(browserUiReq), "UI");
+    });
   });
 
   describe("Subscription Store", () => {
@@ -174,6 +220,342 @@ describe("Notifications System", () => {
       // Owner successfully deletes
       const deletedByOwner = await store.removeSubscription(sub.id, owner);
       assert.equal(deletedByOwner, true);
+    });
+  });
+
+  describe("Preference Change Audit History (Append-Only Store)", () => {
+    it("records subscribe, digest/channel/email updates, and unsubscribe with masked before/after", async () => {
+      const address = "GBZ...AUDIT_USER";
+
+      const sub = await store.addSubscription(
+        {
+          address,
+          channel: "email",
+          config: { email: { email: "alice.wonder@example.com", digest: "instant" } },
+          eventTypes: ["claim", "cancel"],
+          digest: "instant",
+        },
+        { actorProofType: "signature_challenge", source: "UI" }
+      );
+
+      // Update digest
+      await store.updateSubscription(
+        sub.id,
+        address,
+        { digest: "daily_digest" },
+        { actorProofType: "signature_challenge", source: "UI" }
+      );
+
+      // Change email address (old and new must both be masked)
+      await store.updateSubscription(
+        sub.id,
+        address,
+        { config: { email: { email: "bob.builder@example.com", digest: "daily_digest" } } },
+        { actorProofType: "signature_challenge", source: "API" }
+      );
+
+      // Change channel to webhook
+      await store.updateSubscription(
+        sub.id,
+        address,
+        {
+          channel: "webhook",
+          config: { webhook: { url: "https://hooks.example.com/secret-path", secret: "whsec_123" } },
+        },
+        { actorProofType: "signature_challenge", source: "UI" }
+      );
+
+      // Unsubscribe
+      const removed = await store.removeSubscription(sub.id, address, {
+        actorProofType: "signature_challenge",
+        source: "UI",
+      });
+      assert.equal(removed, true);
+
+      const history = await store.getAuditHistory(address, { page: 1, pageSize: 10 });
+      assert.equal(history.total, 5);
+      // Newest-first ordering
+      assert.deepEqual(
+        history.entries.map((e) => e.sequence),
+        [5, 4, 3, 2, 1]
+      );
+
+      const [unsubEntry, channelEntry, emailEntry, digestEntry, subEntry] = history.entries;
+
+      assert.equal(subEntry.action, "subscribe");
+      assert.equal(subEntry.outcome, "applied");
+      assert.equal(subEntry.actorProofType, "signature_challenge");
+      assert.equal(subEntry.source, "UI");
+      assert.equal(subEntry.destinationMasked, "al***@example.com");
+
+      assert.equal(digestEntry.action, "update");
+      assert.deepEqual(digestEntry.changes, [
+        { field: "digest", before: "instant", after: "daily_digest" },
+      ]);
+
+      assert.equal(emailEntry.action, "update");
+      assert.equal(emailEntry.source, "API");
+      assert.deepEqual(emailEntry.changes, [
+        {
+          field: "destination",
+          before: "al***@example.com",
+          after: "bo***@example.com",
+        },
+      ]);
+      // Ensure raw email local-parts never appear in serialized history
+      const serialized = JSON.stringify(history);
+      assert.equal(serialized.includes("alice.wonder"), false);
+      assert.equal(serialized.includes("bob.builder"), false);
+      assert.equal(serialized.includes("whsec_123"), false);
+      assert.equal(serialized.includes("secret-path"), false);
+
+      assert.equal(channelEntry.changes[0].field, "channel");
+      assert.equal(channelEntry.changes[0].before, "email");
+      assert.equal(channelEntry.changes[0].after, "webhook");
+      assert.equal(channelEntry.destinationMasked, "https://hooks.example.com/***");
+
+      assert.equal(unsubEntry.action, "unsubscribe");
+      assert.equal(unsubEntry.outcome, "applied");
+      assert.equal(unsubEntry.changes.find((c) => c.field === "status")?.after, "removed");
+    });
+
+    it("masks short and standard email local-parts consistently", () => {
+      assert.equal(maskEmailLocalPart("a@example.com"), "*@example.com");
+      assert.equal(maskEmailLocalPart("ab@example.com"), "a*@example.com");
+      assert.equal(maskEmailLocalPart("alice@example.com"), "al***@example.com");
+      assert.equal(maskEmailLocalPart("invalid"), "unknown");
+    });
+
+    it("marks no-op updates as outcome 'no_op' with empty changes", async () => {
+      const address = "GBZ...NOOP_USER";
+      const sub = await store.addSubscription({
+        address,
+        channel: "email",
+        config: { email: { email: "same@example.com", digest: "instant" } },
+        eventTypes: ["claim", "cancel"],
+        digest: "instant",
+      });
+
+      await store.updateSubscription(sub.id, address, {
+        digest: "instant",
+        eventTypes: ["cancel", "claim"], // same set, different order
+      });
+
+      const history = await store.getAuditHistory(address);
+      assert.equal(history.total, 2);
+      assert.equal(history.entries[0].outcome, "no_op");
+      assert.equal(history.entries[0].changes.length, 0);
+    });
+
+    it("serializes concurrent updates with strictly monotonic per-address sequence numbers", async () => {
+      const address = "GBZ...CONCURRENT";
+      const sub = await store.addSubscription({
+        address,
+        channel: "webhook",
+        config: { webhook: { url: "https://example.com/hook", secret: "s" } },
+        eventTypes: ["claim"],
+        digest: "instant",
+      });
+
+      await Promise.all(
+        Array.from({ length: 15 }, (_, idx) =>
+          store.updateSubscription(sub.id, address, {
+            digest: idx % 2 === 0 ? "daily_digest" : "hourly_digest",
+          })
+        )
+      );
+
+      const history = await store.getAuditHistory(address, { page: 1, pageSize: 50 });
+      assert.equal(history.total, 16);
+      const sequences = history.entries.map((e) => e.sequence);
+      // Newest-first: 16, 15, ..., 1
+      assert.deepEqual(
+        sequences,
+        Array.from({ length: 16 }, (_, i) => 16 - i)
+      );
+    });
+
+    it("paginates audit history newest-first", async () => {
+      const address = "GBZ...PAGINATION";
+      const sub = await store.addSubscription({
+        address,
+        channel: "telegram",
+        config: { telegram: { chatId: "123456789" } },
+        eventTypes: ["claim"],
+      });
+
+      for (let i = 0; i < 4; i++) {
+        await store.updateStatus(sub.id, address, i % 2 === 0 ? "paused" : "active");
+      }
+
+      const page1 = await store.getAuditHistory(address, { page: 1, pageSize: 2 });
+      assert.equal(page1.total, 5);
+      assert.equal(page1.totalPages, 3);
+      assert.equal(page1.hasMore, true);
+      assert.deepEqual(page1.entries.map((e) => e.sequence), [5, 4]);
+
+      const page2 = await store.getAuditHistory(address, { page: 2, pageSize: 2 });
+      assert.equal(page2.hasMore, true);
+      assert.deepEqual(page2.entries.map((e) => e.sequence), [3, 2]);
+
+      const page3 = await store.getAuditHistory(address, { page: 3, pageSize: 2 });
+      assert.equal(page3.hasMore, false);
+      assert.deepEqual(page3.entries.map((e) => e.sequence), [1]);
+    });
+
+    it("enforces bounded retention (200 entries default) and notes pruned count", async () => {
+      assert.equal(AUDIT_RETENTION_CAP_PER_ADDRESS, 200);
+
+      const address = "GBZ...RETENTION";
+      const sub = await store.addSubscription({
+        address,
+        channel: "telegram",
+        config: { telegram: { chatId: "99887766" } },
+        eventTypes: ["claim"],
+      });
+
+      for (let i = 0; i < 205; i++) {
+        await store.updateStatus(sub.id, address, i % 2 === 0 ? "paused" : "active");
+      }
+
+      // 1 subscribe + 205 updates = 206 total, 6 oldest pruned
+      const history = await store.getAuditHistory(address, { page: 1, pageSize: 10 });
+      assert.equal(history.total, 200);
+      assert.equal(history.prunedCount, 6);
+      assert.equal(history.entries[0].sequence, 206);
+
+      const oldestPage = await store.getAuditHistory(address, { page: 20, pageSize: 10 });
+      assert.equal(oldestPage.entries[oldestPage.entries.length - 1].sequence, 7);
+    });
+
+    it("enforces append-only immutability on stored and returned audit entries", async () => {
+      const address = "GBZ...IMMUTABLE";
+      await store.addSubscription({
+        address,
+        channel: "email",
+        config: { email: { email: "immutable@example.com", digest: "instant" } },
+        eventTypes: ["claim"],
+      });
+
+      // Store must not expose update/delete methods for audit entries
+      const storeRecord = store as unknown as Record<string, unknown>;
+      assert.equal(storeRecord.updateAuditEntry, undefined);
+      assert.equal(storeRecord.deleteAuditEntry, undefined);
+
+      const page = await store.getAuditHistory(address);
+      const entry = page.entries[0];
+      assert.equal(Object.isFrozen(entry), true);
+      assert.equal(Object.isFrozen(entry.changes), true);
+      assert.throws(() => {
+        (entry as { outcome: string }).outcome = "rejected";
+      }, TypeError);
+    });
+
+    it("records rejected attempts clearly without marking them as applied", async () => {
+      const address = "GBZ...REJECTED";
+      await store.recordRejectedAttempt({
+        address,
+        action: "unsubscribe",
+        subscriptionId: "sub_123",
+        source: "API",
+        actorProofType: "none",
+        reason: "Missing signature challenge",
+      });
+
+      const history = await store.getAuditHistory(address);
+      assert.equal(history.total, 1);
+      assert.equal(history.entries[0].outcome, "rejected");
+      assert.equal(history.entries[0].actorProofType, "none");
+      assert.equal(history.entries[0].changes.length, 0);
+      assert.equal(history.entries[0].reason, "Missing signature challenge");
+    });
+
+    it("prevents unauthenticated flooding from erasing or rolling over authenticated audit history", async () => {
+      const address = "GBZ...FLOOD_PROTECTED";
+      const sub = await store.addSubscription({
+        address,
+        channel: "email",
+        config: { email: { email: "victim@example.com", digest: "instant" } },
+        eventTypes: ["claim"],
+      });
+
+      // Flood 250 rejected attempts (exceeds 200-entry authenticated cap)
+      for (let i = 0; i < 250; i++) {
+        await store.recordRejectedAttempt({
+          address,
+          action: "unsubscribe",
+          subscriptionId: sub.id,
+          source: "API",
+          actorProofType: "none",
+          reason: `Unauthenticated flood #${i}`,
+        });
+      }
+
+      const history = await store.getAuditHistory(address, { page: 1, pageSize: 100 });
+      assert.equal(history.prunedCount, 0);
+      const authEntries = history.entries.filter((e) => e.outcome === "applied");
+      assert.equal(authEntries.length, 1);
+      assert.equal(authEntries[0].action, "subscribe");
+      assert.equal(authEntries[0].destinationMasked, "vi***@example.com");
+    });
+
+    it("supports webhook secret rotation without dropping it as no-op and redacts secrets in audit", async () => {
+      const address = "GBZ...ROTATE_SECRET";
+      const sub = await store.addSubscription({
+        address,
+        channel: "webhook",
+        config: {
+          webhook: {
+            url: "https://hooks.example.com/events",
+            secret: "whsec_old_secret_111",
+          },
+        },
+        eventTypes: ["claim"],
+      });
+
+      // Rotate via webhookSecret while keeping the same URL
+      const rotated = await store.updateSubscription(
+        sub.id,
+        address,
+        { webhookSecret: "whsec_new_secret_222" },
+        { actorProofType: "signature_challenge", source: "UI" }
+      );
+      assert.ok(rotated);
+      assert.equal(rotated.config.webhook?.url, "https://hooks.example.com/events");
+      assert.equal(rotated.config.webhook?.secret, "whsec_new_secret_222");
+
+      // Rotate again via config.webhook.secret with same URL
+      const rotated2 = await store.updateSubscription(
+        sub.id,
+        address,
+        {
+          config: {
+            webhook: {
+              url: "https://hooks.example.com/events",
+              secret: "whsec_new_secret_333",
+            },
+          },
+        },
+        { actorProofType: "signature_challenge", source: "API" }
+      );
+      assert.ok(rotated2);
+      assert.equal(rotated2.config.webhook?.secret, "whsec_new_secret_333");
+
+      const history = await store.getAuditHistory(address, { page: 1, pageSize: 10 });
+      assert.equal(history.total, 3);
+      assert.equal(history.entries[0].outcome, "applied");
+      assert.deepEqual(history.entries[0].changes, [
+        { field: "webhookSecret", before: "[REDACTED]", after: "[REDACTED]" },
+      ]);
+      assert.equal(history.entries[1].outcome, "applied");
+      assert.deepEqual(history.entries[1].changes, [
+        { field: "webhookSecret", before: "[REDACTED]", after: "[REDACTED]" },
+      ]);
+
+      const serialized = JSON.stringify(history);
+      assert.equal(serialized.includes("whsec_old_secret_111"), false);
+      assert.equal(serialized.includes("whsec_new_secret_222"), false);
+      assert.equal(serialized.includes("whsec_new_secret_333"), false);
     });
   });
 
