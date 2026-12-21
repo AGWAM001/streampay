@@ -12,9 +12,9 @@ Register-ArgumentCompleter -CommandName streampay -ScriptBlock {
   '--kind' { @('function', 'error', 'event') }
     default { $null }
   }
-  if ($null -eq $candidates -and @('--contract', '--network', '--rpc-url', '--passphrase', '--signer', '--source', '--secret-env', '--password-env', '--profile', '--token', '--recipient', '--deposit', '--days', '--stream-id', '--amount', '--interval', '--unset', '--confirm', '--kind', '--name') -contains $prev) { return }
+  if ($null -eq $candidates -and @('--contract', '--network', '--rpc-url', '--passphrase', '--signer', '--source', '--secret-env', '--password-env', '--profile', '--idempotency-key', '--token', '--recipient', '--deposit', '--days', '--stream-id', '--amount', '--interval', '--unset', '--confirm', '--kind', '--name') -contains $prev) { return }
   if ($null -eq $candidates) {
-    $candidates = @('--contract', '--network', '--rpc-url', '--passphrase', '--signer', '--source', '--key-file', '--secret-env', '--password-env', '--dry-run', '--signed-xdr', '--profile', '--config', '--json', '--help')
+    $candidates = @('--contract', '--network', '--rpc-url', '--passphrase', '--signer', '--source', '--key-file', '--secret-env', '--password-env', '--dry-run', '--signed-xdr', '--profile', '--config', '--idempotency-key', '--idempotency-journal', '--idempotency-allow-expired', '--json', '--help')
     switch ($cmd) {
       '' { $candidates = @('create', 'withdraw', 'cancel', 'top-up', 'claim-all', 'status', 'get', 'tui', 'key', 'profile', 'completion', 'batch', 'abi', 'help') + $candidates }
   'create' { $candidates += @('--token', '--recipient', '--deposit', '--days', '--cancelable'); switch ($sub) {

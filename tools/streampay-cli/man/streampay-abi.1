@@ -59,6 +59,15 @@ Use a named profile from the config file
 .B \-\-config <file>
 Config file path (default: platform config dir)
 .TP
+.B \-\-idempotency\-key <value>
+Idempotency key for a write command (auto\-generated when absent)
+.TP
+.B \-\-idempotency\-journal <file>
+Idempotency journal path (default: state dir idempotency.json)
+.TP
+.B \-\-idempotency\-allow\-expired
+Reuse an idempotency key past its dedupe window (only after reconciling)
+.TP
 .B \-\-json
 Emit JSON schema v1
 .TP

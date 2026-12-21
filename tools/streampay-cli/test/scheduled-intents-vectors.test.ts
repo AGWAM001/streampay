@@ -32,7 +32,7 @@ interface Vector {
   name: string;
   transactionEnvelopeXdr: string;
   expected: {
-    transaction: { contract: string; function: string; args: Record<string, string | boolean> };
+    transaction?: { contract: string; function: string; args: Record<string, string | boolean> };
     result: { ok?: unknown; error?: { name: string; code: number } };
     events: Array<{ name: string }>;
   };
@@ -41,7 +41,7 @@ interface Vector {
 const vectors = readdirSync(vectorsDir)
   .filter((file) => file.endsWith(".json"))
   .map((file) => JSON.parse(readFileSync(new URL(file, vectorsDir), "utf8")) as Vector)
-  .filter((vector) => SCHEDULED_FUNCTIONS.has(vector.expected.transaction.function));
+  .filter((vector) => SCHEDULED_FUNCTIONS.has(vector.expected.transaction?.function));
 
 const toScVal = (type: string, value: string | boolean) =>
   type === "address"
@@ -66,7 +66,7 @@ test("every scheduled-intent lifecycle outcome has a vector", () => {
 
 test("CLI encoding reproduces every scheduled-intent vector envelope", () => {
   for (const vector of vectors) {
-    const { contract, function: fn, args } = vector.expected.transaction;
+    const { contract, function: fn, args } = vector.expected.transaction!;
     const fnSpec = spec.functions.find((candidate) => candidate.name === fn);
     assert.ok(fnSpec, `${vector.name}: ${fn} is not in the spec`);
     const expected = new Contract(contract).call(
