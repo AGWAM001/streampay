@@ -203,6 +203,37 @@ describe("NotificationsSettingsPage", () => {
     assert.ok(container.textContent?.toLowerCase().includes("webhook"));
   });
 
+  it("loads claimable-balance thresholds for the connected wallet", async () => {
+    setMockFreighter({ connected: true, address: TEST_ADDR });
+    mockRoute(async (url) => {
+      if (url.startsWith("/api/notifications/thresholds?")) {
+        return jsonResponse({
+          rules: [
+            {
+              id: "threshold_1",
+              address: TEST_ADDR,
+              asset: "CTEST",
+              threshold: "1000000",
+              lastBalance: null,
+              armed: true,
+              crossings: 0,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          ],
+        });
+      }
+      return null;
+    });
+
+    await renderPage();
+
+    assert.ok(container.textContent?.includes("Claimable balance thresholds"));
+    assert.ok(container.textContent?.includes("CTEST"));
+    assert.ok(container.textContent?.includes("1000000"));
+    assert.ok(container.textContent?.includes("Armed"));
+  });
+
   it("surfaces recoverable error when address challenge request fails", async () => {
     setMockFreighter({
       connected: true,

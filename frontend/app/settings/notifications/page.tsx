@@ -14,6 +14,7 @@ import type {
   NotificationAuditEntry,
   SubscriptionStatus,
 } from "@/lib/notifications/types";
+import type { ClaimThresholdRule } from "@/lib/notifications/claim-thresholds";
 
 const subscribeNoop = () => () => {};
 const SERVER_TIME_ZONE_OPTIONS = ["UTC"];
@@ -56,6 +57,9 @@ export default function NotificationsSettingsPage() {
   const [signature, setSignature] = useState<string | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
+  const [thresholdRules, setThresholdRules] = useState<ClaimThresholdRule[]>([]);
+  const [thresholdAsset, setThresholdAsset] = useState("");
+  const [thresholdAmount, setThresholdAmount] = useState("");
   const [auditEntries, setAuditEntries] = useState<NotificationAuditEntry[]>([]);
   const [auditPage, setAuditPage] = useState(1);
   const [auditTotalPages, setAuditTotalPages] = useState(1);
@@ -126,6 +130,20 @@ export default function NotificationsSettingsPage() {
     }
   }, []);
 
+  const loadThresholdRules = useCallback(async (addr: string) => {
+    try {
+      const res = await fetch(`/api/notifications/thresholds?address=${encodeURIComponent(addr)}`);
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || t("notifications.thresholdLoadError"));
+        return;
+      }
+      setThresholdRules(data.rules || []);
+    } catch (error) {
+      setErrorMsg(`${t("notifications.thresholdLoadError")}: ${String(error)}`);
+    }
+  }, [t]);
+
   const loadAuditHistory = useCallback(
     async (
       addr: string,
@@ -166,13 +184,14 @@ export default function NotificationsSettingsPage() {
           if (address) {
             setAddress(address);
             void loadSubscriptions(address);
+            void loadThresholdRules(address);
           }
         }
       } catch {
         // Read-only until wallet connected
       }
     })();
-  }, [loadSubscriptions]);
+  }, [loadSubscriptions, loadThresholdRules]);
 
   async function connectWallet() {
     setErrorMsg("");
@@ -191,6 +210,7 @@ export default function NotificationsSettingsPage() {
       await checkWalletNetwork();
       setStatusMsg(`Connected as ${addr.slice(0, 6)}…${addr.slice(-6)}`);
       await loadSubscriptions(addr);
+      await loadThresholdRules(addr);
     } catch (e) {
       setErrorMsg(`Wallet connection error: ${String(e)}`);
     }
@@ -451,6 +471,76 @@ export default function NotificationsSettingsPage() {
       }
     } catch (err) {
       setErrorMsg(`Delete failed: ${String(err)}`);
+    }
+  }
+
+  async function handleCreateThreshold(e: React.FormEvent) {
+    e.preventDefault();
+    if (!address || !signature) {
+      setErrorMsg(t("notifications.thresholdSignatureRequired"));
+      return;
+    }
+    if (!/^C[A-Z2-7]{55}$/.test(thresholdAsset) || !/^[1-9]\d*$/.test(thresholdAmount)) {
+      setErrorMsg(t("notifications.thresholdValidation"));
+      return;
+    }
+    const auth = await signFreshChallenge();
+    if (!auth) return;
+
+    setLoading(true);
+    setErrorMsg("");
+    try {
+      const res = await fetch("/api/notifications/thresholds", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          address,
+          asset: thresholdAsset,
+          threshold: thresholdAmount,
+          ...auth,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || t("notifications.thresholdCreateError"));
+        return;
+      }
+      setThresholdAsset("");
+      setThresholdAmount("");
+      setStatusMsg(t("notifications.thresholdCreated"));
+      await loadThresholdRules(address);
+    } catch (error) {
+      setErrorMsg(`${t("notifications.thresholdCreateError")}: ${String(error)}`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleDeleteThreshold(id: string) {
+    if (!address) return;
+    const auth = await signFreshChallenge();
+    if (!auth) return;
+    setLoading(true);
+    try {
+      const res = await fetch(
+        `/api/notifications/thresholds?id=${encodeURIComponent(id)}&address=${encodeURIComponent(address)}`,
+        {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(auth),
+        },
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || t("notifications.thresholdDeleteError"));
+        return;
+      }
+      setStatusMsg(t("notifications.thresholdDeleted"));
+      await loadThresholdRules(address);
+    } catch (error) {
+      setErrorMsg(`${t("notifications.thresholdDeleteError")}: ${String(error)}`);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -1047,6 +1137,63 @@ export default function NotificationsSettingsPage() {
           </div>
         )}
       </section>
+
+      {address ? (
+        <section className="card" style={{ marginBottom: 24 }}>
+          <h2 style={{ fontSize: 18, margin: "0 0 8px 0" }}>
+            {t("notifications.claimThresholdsTitle")}
+          </h2>
+          <p className="muted" style={{ fontSize: 13 }}>
+            {t("notifications.claimThresholdsHelp")}
+          </p>
+          <form onSubmit={handleCreateThreshold}>
+            <label htmlFor="claim-threshold-asset">{t("notifications.thresholdAsset")}</label>
+            <input
+              id="claim-threshold-asset"
+              type="text"
+              value={thresholdAsset}
+              onChange={(event) => setThresholdAsset(event.target.value)}
+              placeholder={t("notifications.assetContractPlaceholder")}
+              required
+            />
+            <label htmlFor="claim-threshold-amount">{t("notifications.thresholdAmount")}</label>
+            <input
+              id="claim-threshold-amount"
+              type="text"
+              inputMode="numeric"
+              pattern="[1-9][0-9]*"
+              value={thresholdAmount}
+              onChange={(event) => setThresholdAmount(event.target.value)}
+              required
+            />
+            <button type="submit" disabled={!signature || loading}>
+              {loading ? t("notifications.thresholdSaving") : t("notifications.thresholdAdd")}
+            </button>
+          </form>
+          {thresholdRules.length === 0 ? (
+            <p className="muted">{t("notifications.noThresholds")}</p>
+          ) : (
+            <ul>
+              {thresholdRules.map((rule) => (
+                <li key={rule.id} style={{ margin: "12px 0" }}>
+                  <span className="mono">{rule.asset}</span>
+                  {" — "}{rule.threshold}{" "}{t("notifications.stroops")}
+                  {" · "}{rule.armed ? t("notifications.thresholdArmed") : t("notifications.thresholdFired")}
+                  <button
+                    type="button"
+                    className="page-btn"
+                    style={{ marginLeft: 10, padding: "4px 10px" }}
+                    onClick={() => handleDeleteThreshold(rule.id)}
+                    disabled={loading}
+                  >
+                    {t("notifications.thresholdDelete")}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ) : null}
 
       {/* Preference Change Audit History Timeline */}
       <section

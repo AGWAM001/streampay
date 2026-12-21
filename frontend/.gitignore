@@ -6,3 +6,4 @@ playwright-report/
 # committed; a local macOS/Windows run writes its own, which are not comparable.
 visual/__screenshots__/*
 !visual/__screenshots__/linux/
+.streampay/

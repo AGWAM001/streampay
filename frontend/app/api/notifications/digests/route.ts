@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { defaultDispatcher } from "@/lib/notifications";
+import { defaultClaimThresholdEvaluator } from "@/lib/notifications/claim-threshold-runtime";
 
 /**
  * Cron entry point for scheduled email digests (#875): flushes every digest
@@ -27,5 +28,6 @@ export async function POST(req: Request) {
   }
 
   const result = await defaultDispatcher.flushDueDigests(Date.now());
-  return NextResponse.json({ result });
+  const claimThresholds = await defaultClaimThresholdEvaluator.evaluate(Date.now());
+  return NextResponse.json({ result, claimThresholds });
 }

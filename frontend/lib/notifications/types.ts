@@ -73,6 +73,11 @@ export interface StreamEventPayload {
   remainingLedgers?: number;
   reason?: string;
   txHash?: string;
+  claimThreshold?: {
+    threshold: string;
+    claimable: string;
+    claimUrl: string;
+  };
 }
 
 export interface StreamEvent {

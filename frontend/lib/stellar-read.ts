@@ -141,6 +141,33 @@ export async function readAvailable(streamId: string): Promise<bigint> {
   return BigInt(scValToNative(retval) as bigint);
 }
 
+/** Exact current claimable totals, grouped by token for one recipient. */
+export async function readRecipientClaimableByAsset(address: string): Promise<Map<string, bigint>> {
+  const totals = new Map<string, bigint>();
+  for (let offset = 0; ; offset += MAX_PAGE_SIZE) {
+    const retval = await simulateReadStrict("recipient_streams", [
+      scAddr(address),
+      u32(offset),
+      u32(MAX_PAGE_SIZE),
+    ]);
+    if (!retval) throw new Error(`Recipient stream index is unavailable for ${address}`);
+    const page = (scValToNative(retval) as bigint[]).map((id) => String(id));
+    const streams = await Promise.all(page.map(async (id) => {
+      const [stream, claimable] = await Promise.all([readStream(id), readAvailable(id)]);
+      if (stream.recipient !== address) {
+        throw new Error(`Recipient index returned stream ${id} for a different address`);
+      }
+      return { asset: stream.token, claimable };
+    }));
+    for (const { asset, claimable } of streams) {
+      totals.set(asset, (totals.get(asset) ?? 0n) + claimable);
+    }
+    if (page.length < MAX_PAGE_SIZE) break;
+  }
+
+  return totals;
+}
+
 /**
  * Outcome of reading a stream for the read-only public share route (#906).
  * Separates not-found, archived/expired ledger state, and RPC outages so the

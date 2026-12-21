@@ -31,6 +31,10 @@ export async function resolve(specifier, context, nextResolve) {
     return nextResolve(pathToFileURL(path.join(FRONTEND_ROOT, "test/mocks/freighter.ts")).href, context);
   }
 
+  if (specifier === "server-only") {
+    return nextResolve(pathToFileURL(path.join(FRONTEND_ROOT, "test/mocks/server-only.ts")).href, context);
+  }
+
   if (specifier.startsWith("@/")) {
     const subpath = specifier.slice(2);
     const resolvedPath = path.join(FRONTEND_ROOT, subpath);

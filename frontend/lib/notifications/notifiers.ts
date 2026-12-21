@@ -175,16 +175,27 @@ export class EmailNotifier implements Notifier {
     }
 
     const event = notification.event;
+    const thresholdAlert = event.payload.claimThreshold;
     const typeLabel = event.type.toUpperCase();
     const streamId = event.payload.streamId;
 
     return {
-      subject: `[StreamPay] ${typeLabel} Alert for Stream #${streamId}`,
+      subject: thresholdAlert
+        ? "[StreamPay] Claimable balance crossed your threshold"
+        : `[StreamPay] ${typeLabel} Alert for Stream #${streamId}`,
       body: [
         `StreamPay Event: ${event.type}`,
-        `Stream ID: #${streamId}`,
+        thresholdAlert ? "" : `Stream ID: #${streamId}`,
         `Address: ${notification.address}`,
         event.payload.amount ? `Amount: ${event.payload.amount}` : "",
+        ...(thresholdAlert
+          ? [
+              `Asset: ${event.payload.token}`,
+              `Threshold: ${thresholdAlert.threshold}`,
+              `Current claimable: ${thresholdAlert.claimable}`,
+              `Claim: ${thresholdAlert.claimUrl}`,
+            ]
+          : []),
         event.payload.reason ? `Reason: ${event.payload.reason}` : "",
         `Time: ${new Date(event.timestamp * 1000).toUTCString()}`,
         `Idempotency Key: ${notification.idempotencyKey}`,
@@ -256,11 +267,22 @@ export class TelegramNotifier implements Notifier {
 
   private formatTelegramMessage(notification: OutgoingNotification): string {
     const { event } = notification;
+    const thresholdAlert = event.payload.claimThreshold;
     return [
-      `🔔 *StreamPay Alert: ${event.type.toUpperCase()}*`,
-      `*Stream:* \`#${event.payload.streamId}\``,
+      thresholdAlert
+        ? "🔔 *StreamPay Claimable Balance Alert*"
+        : `🔔 *StreamPay Alert: ${event.type.toUpperCase()}*`,
+      thresholdAlert ? "" : `*Stream:* \`#${event.payload.streamId}\``,
       `*Address:* \`${notification.address}\``,
       event.payload.amount ? `*Amount:* \`${event.payload.amount}\`` : "",
+      ...(thresholdAlert
+        ? [
+            `*Asset:* \`${event.payload.token}\``,
+            `*Threshold:* \`${thresholdAlert.threshold}\``,
+            `*Current claimable:* \`${thresholdAlert.claimable}\``,
+            `*Claim:* ${thresholdAlert.claimUrl}`,
+          ]
+        : []),
       event.payload.reason ? `*Details:* ${event.payload.reason}` : "",
       `*Time:* ${new Date(event.timestamp * 1000).toISOString()}`,
     ].filter(Boolean).join("\n");
@@ -557,9 +579,18 @@ export class SmsNotifier implements Notifier {
 
   private formatSmsBody(notification: OutgoingNotification): string {
     const { event } = notification;
+    const thresholdAlert = event.payload.claimThreshold;
     const parts = [
-      `StreamPay ${event.type.toUpperCase()} #${event.payload.streamId}`,
-      event.payload.amount ? `Amt: ${event.payload.amount}` : "",
+      thresholdAlert
+        ? `StreamPay claimable threshold alert: ${event.payload.token}`
+        : `StreamPay ${event.type.toUpperCase()} #${event.payload.streamId}`,
+      ...(thresholdAlert
+        ? [
+            `Threshold: ${thresholdAlert.threshold}`,
+            `Current claimable: ${thresholdAlert.claimable}`,
+            `Claim: ${thresholdAlert.claimUrl}`,
+          ]
+        : [event.payload.amount ? `Amt: ${event.payload.amount}` : ""]),
       "Reply STOP to unsubscribe.",
     ].filter(Boolean);
     return parts.join(" | ");
@@ -604,6 +635,14 @@ export class WebPushNotifier implements Notifier {
       type: notification.event.type,
       streamId: notification.event.payload.streamId,
       amount: notification.event.payload.amount,
+      ...(notification.event.payload.claimThreshold
+        ? {
+            asset: notification.event.payload.token,
+            threshold: notification.event.payload.claimThreshold.threshold,
+            claimable: notification.event.payload.claimThreshold.claimable,
+            claimUrl: notification.event.payload.claimThreshold.claimUrl,
+          }
+        : {}),
       timestamp: notification.event.timestamp,
     });
 
