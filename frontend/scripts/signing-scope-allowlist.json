@@ -1,0 +1,14 @@
+{
+  "entries": [
+    {
+      "file": "lib/wallet-context.tsx",
+      "match": "adapter.signTransaction(txXdr, network)",
+      "reason": "Generic pass-through of a caller-built transaction to the connected wallet adapter. The scope is declared where each flow builds the transaction, and each adapter declares its own scope at the primitive call."
+    },
+    {
+      "file": "lib/trustline-assistant.ts",
+      "match": "signed = await input.sign(xdr)",
+      "reason": "Pass-through of a caller-built changeTrust transaction to the injected wallet sign callback (input.sign). The wallet shows the transaction before signing; the scope is declared where the wallet adapter calls the primitive."
+    }
+  ]
+}

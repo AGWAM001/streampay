@@ -1,3 +1,4 @@
+// @signing-scope test-only reason="signs throwaway validator-set fixtures with random keypairs"
 import { describe, it } from "node:test";
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";

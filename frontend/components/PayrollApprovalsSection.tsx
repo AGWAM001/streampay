@@ -56,6 +56,7 @@ async function signWithFreighter(
   approver: string,
 ): Promise<string> {
   const { signMessage } = await import("@stellar/freighter-api");
+  // @signing-scope purpose=payroll-approval domain=PAYROLL_APPROVAL_DOMAIN contract=none amount=payload-amounts expiry=payload-expiry replay=payload-nonce
   const res = await signMessage(canonicalPayload, {
     address: approver,
     networkPassphrase: NETWORK_PASSPHRASE,

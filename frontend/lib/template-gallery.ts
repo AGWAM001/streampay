@@ -19,7 +19,7 @@
  * keys is a tracked follow-up (see docs/TEMPLATE_GALLERY.md).
  */
 
-import { formatAmount } from "./format";
+import { formatAmount, formatRational } from "./format";
 
 /**
  * Lifecycle status from the admin registry. Structurally identical to
@@ -356,25 +356,6 @@ function formatRatePerDay(
   return template.tokenSymbol
     ? `${rate} ${template.tokenSymbol}/day`
     : `${rate}/day`;
-}
-
-/** Exact-or-approximate decimal string for numerator/denominator (>= 0). */
-function formatRational(
-  numerator: bigint,
-  denominator: bigint,
-  maxFractionDigits: number
-): string {
-  const whole = numerator / denominator;
-  let remainder = numerator % denominator;
-  let fraction = "";
-  while (remainder !== 0n && fraction.length < maxFractionDigits) {
-    remainder *= 10n;
-    fraction += String(remainder / denominator);
-    remainder %= denominator;
-  }
-  const trimmed = fraction.replace(/0+$/, "");
-  const value = trimmed ? `${whole}.${trimmed}` : String(whole);
-  return remainder !== 0n ? `≈${value}` : value;
 }
 
 // --- Instantiation handoff ---

@@ -204,6 +204,7 @@ async function sendAndWait(source: string, op: xdr.Operation): Promise<string> {
   const simulated = await server.simulateTransaction(tx);
   if (rpc.Api.isSimulationError(simulated)) throw new Error(`Simulation failed: ${simulated.error}`);
   const ready = rpc.assembleTransaction(tx, simulated).build();
+  // @signing-scope purpose=passkey-contract-call-sign-transaction domain=none contract=passkey-signer-contract amount=none expiry=tx-timeout-60s replay=account-sequence
   const { signedTxXdr } = await signTransaction(ready.toXDR(), { networkPassphrase: NETWORK });
   const signed = TransactionBuilder.fromXDR(signedTxXdr, NETWORK);
   const sent = await server.sendTransaction(signed);
@@ -241,6 +242,7 @@ export async function registerPasskey(
   // Challenge (32 bytes) — for registration we use a random value.
   const challenge = crypto.getRandomValues(new Uint8Array(32));
 
+  // @signing-scope purpose=passkey-registration domain=WebAuthn-rpId contract=none amount=none expiry=none replay=registration-challenge
   const cred = (await navigator.credentials.create({
     publicKey: {
       rp: { id: RP_ID, name: "StreamPay" },
@@ -306,6 +308,7 @@ export async function loginWithPasskey(owner: string): Promise<PasskeyLoginResul
   // Fresh 32-byte challenge for this assertion.
   const challengeBytes = crypto.getRandomValues(new Uint8Array(32));
 
+  // @signing-scope purpose=passkey-assertion domain=WebAuthn-rpId contract=passkey-signer-contract amount=none expiry=challenge-ttl replay=fresh-challenge
   const assertion = (await navigator.credentials.get({
     publicKey: {
       challenge: challengeBytes,

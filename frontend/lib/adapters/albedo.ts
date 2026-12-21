@@ -93,6 +93,7 @@ export class AlbedoAdapter implements WalletAdapter {
   async signTransaction(txXdr: string, network: string): Promise<string> {
     const sdk = await albedo();
     const networkLabel = passphraseToLabel(network);
+    // @signing-scope purpose=albedo-adapter-sign-transaction domain=none contract=caller-built-xdr amount=wallet-prompt expiry=tx-timebounds replay=account-sequence
     const result = await sdk.tx({
       xdr: txXdr,
       network: networkLabel,

@@ -1,3 +1,4 @@
+// @signing-scope test-only reason="builds literal intents and signs them with random consent keys to pin the wire form"
 // Unit tests for sponsor.ts using Node.js built-in test runner.
 //
 // The frozen wire vector below is produced by the Rust test
@@ -10,6 +11,9 @@ import { strict as assert } from "node:assert";
 import { Keypair } from "@stellar/stellar-sdk";
 import {
   CLAIM_DOMAIN_TAG,
+  DEFAULT_INTENT_TTL_SECONDS,
+  SigningScopeError,
+  assertClaimIntentScope,
   claimDigest,
   claimMessageHex,
   consentPublicKeyHex,
@@ -80,5 +84,61 @@ describe("canonical claim intent", () => {
   it("exposes the raw 32-byte public key the contract enrolls", () => {
     const key = Keypair.random();
     assert.equal(consentPublicKeyHex(key).length, 64);
+  });
+});
+
+describe("assertClaimIntentScope (runtime half of the signing-scope gate)", () => {
+  const NOW = 1_800_000_000;
+  const CONFIGURED = VECTOR.contractId;
+  const fresh: ClaimIntent = {
+    ...VECTOR,
+    nonce: 1_000_000_000_001n,
+    deadline: NOW + DEFAULT_INTENT_TTL_SECONDS,
+  };
+  const check = (intent: ClaimIntent, contractId = CONFIGURED) =>
+    assertClaimIntentScope(intent, { contractId, nowSeconds: NOW });
+  const refusal = (intent: ClaimIntent, contractId = CONFIGURED) => {
+    try {
+      check(intent, contractId);
+    } catch (error) {
+      assert.ok(error instanceof SigningScopeError);
+      return (error as SigningScopeError).element;
+    }
+    return null;
+  };
+
+  it("accepts a fresh intent for the configured contract", () => {
+    assert.doesNotThrow(() => check(fresh));
+  });
+
+  it("accepts a deadline exactly at the TTL limit", () => {
+    assert.doesNotThrow(() => check({ ...fresh, deadline: NOW + DEFAULT_INTENT_TTL_SECONDS }));
+  });
+
+  it("rejects an intent for a contract other than the configured one", () => {
+    const other = "CBEPDNVYXQGWB5YUBXKJWYJA7OXTZW5LFLNO5JRRGE6Z6C5OSUZPCCEL";
+    assert.equal(refusal(fresh, other), "contract");
+    assert.equal(refusal({ ...fresh, contractId: other }), "contract");
+  });
+
+  it("rejects an intent when no contract is configured", () => {
+    assert.equal(refusal(fresh, ""), "contract");
+  });
+
+  it("rejects a missing, expired or unbounded deadline", () => {
+    for (const deadline of [0, -1, NOW, NOW - 5, Number.NaN, Number.POSITIVE_INFINITY, NOW + DEFAULT_INTENT_TTL_SECONDS + 1, Number.MAX_SAFE_INTEGER]) {
+      assert.equal(refusal({ ...fresh, deadline }), "expiry", `deadline ${deadline}`);
+    }
+  });
+
+  it("rejects a nonce that was not allocated by nextNonce", () => {
+    for (const nonce of [0n, 1n, 7n, 1_000_000_000_000n]) {
+      assert.equal(refusal({ ...fresh, nonce }), "replay", `nonce ${nonce}`);
+    }
+    assert.equal(refusal({ ...fresh, nonce: "not-a-number" }), "replay");
+  });
+
+  it("names the failing element in the message", () => {
+    assert.throws(() => check({ ...fresh, deadline: 0 }), /bounded deadline/);
   });
 });

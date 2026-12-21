@@ -85,7 +85,69 @@ export async function claimDigest(intent: ClaimIntent): Promise<Uint8Array> {
   return new Uint8Array(digest);
 }
 
+/** Raised when an intent is wider than the scope a consent signature may carry. */
+export class SigningScopeError extends Error {
+  readonly element: string;
+  constructor(element: string, message: string) {
+    super(`Refusing to sign: ${message}`);
+    this.name = "SigningScopeError";
+    this.element = element;
+  }
+}
+
+/**
+ * Runtime half of the signing-scope gate (`scripts/check-signing-scope.mjs`).
+ * Static analysis cannot see values assembled at run time, so every flow that
+ * signs a claim intent calls this first. It throws on the first element that
+ * is out of scope: a contract other than the configured one, a missing or
+ * unbounded deadline, or a nonce that is not a fresh, client-allocated one.
+ * It never changes what a valid intent signs.
+ */
+export function assertClaimIntentScope(
+  intent: ClaimIntent,
+  expected: {
+    /** The contract id the app is configured for. */
+    contractId: string;
+    nowSeconds?: number;
+    maxTtlSeconds?: number;
+  }
+): void {
+  if (!expected.contractId || intent.contractId !== expected.contractId) {
+    throw new SigningScopeError(
+      "contract",
+      `intent is for contract ${intent.contractId || "(none)"}, but the app is configured for ${expected.contractId || "(none)"}`
+    );
+  }
+  const now = expected.nowSeconds ?? Math.floor(Date.now() / 1000);
+  const maxTtl = expected.maxTtlSeconds ?? DEFAULT_INTENT_TTL_SECONDS;
+  const deadline = intent.deadline;
+  if (!Number.isSafeInteger(deadline) || deadline <= 0) {
+    throw new SigningScopeError("expiry", "intent has no bounded deadline");
+  }
+  if (deadline <= now) {
+    throw new SigningScopeError("expiry", "intent deadline has already passed");
+  }
+  if (deadline > now + maxTtl) {
+    throw new SigningScopeError(
+      "expiry",
+      `intent deadline is ${deadline - now}s away, beyond the ${maxTtl}s limit`
+    );
+  }
+  let nonce: bigint;
+  try {
+    nonce = BigInt(intent.nonce);
+  } catch {
+    throw new SigningScopeError("replay", "intent nonce is not an integer");
+  }
+  // `nextNonce` seeds far above any hand-written value; anything at or below the
+  // seed was not allocated by this client and may already be spent.
+  if (nonce <= BigInt(NONCE_KEY_SEED)) {
+    throw new SigningScopeError("replay", "intent nonce was not allocated by nextNonce()");
+  }
+}
+
 /** Signs the claim digest; returns the 64-byte signature as hex. */
+// @signing-scope purpose=sponsored-claim-consent domain=CLAIM_DOMAIN_TAG contract=intent.contractId amount=intent.amount expiry=intent.deadline replay=intent.nonce
 export async function signClaim(
   keypair: Keypair,
   intent: ClaimIntent

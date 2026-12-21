@@ -218,6 +218,7 @@ export default function NotificationsSettingsPage() {
         return null;
       }
       const challenge = data.challenge.message as string;
+      // @signing-scope purpose=notification-auth-challenge domain=server-challenge contract=none amount=none expiry=server-challenge replay=server-challenge
       const signRes = await signMessage(challenge, { address });
       if (signRes.error || !signRes.signedMessage) {
         setErrorMsg(signRes.error?.message || "Signature request was rejected by user.");
@@ -259,6 +260,7 @@ export default function NotificationsSettingsPage() {
       setStatusMsg("Signing challenge in Freighter extension…");
 
       // 2. Sign with Freighter
+      // @signing-scope purpose=notification-auth-challenge domain=server-challenge contract=none amount=none expiry=server-challenge replay=server-challenge
       const signRes = await signMessage(challenge, { address });
       if (signRes.error || !signRes.signedMessage) {
         setErrorMsg(signRes.error?.message || "Signature request was rejected by user.");

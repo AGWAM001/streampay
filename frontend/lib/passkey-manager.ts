@@ -317,6 +317,7 @@ export async function registerAdditionalPasskey(
     throw new Error("Device label is required.");
   }
 
+  // @signing-scope purpose=passkey-register-and-assert domain=WebAuthn-rpId contract=passkey-signer-contract amount=none expiry=challenge-ttl replay=fresh-challenge
   const boundary: WebAuthnBoundary = deps.webauthn ?? {
     createCredential: (opts) =>
       navigator.credentials.create(opts) as Promise<PublicKeyCredential | null>,
@@ -438,6 +439,7 @@ export async function recoverPasskeyAccess(
     throw new Error("Replacement device label is required.");
   }
 
+  // @signing-scope purpose=passkey-register-and-assert domain=WebAuthn-rpId contract=passkey-signer-contract amount=none expiry=challenge-ttl replay=fresh-challenge
   const boundary: WebAuthnBoundary = deps.webauthn ?? {
     createCredential: (opts) =>
       navigator.credentials.create(opts) as Promise<PublicKeyCredential | null>,

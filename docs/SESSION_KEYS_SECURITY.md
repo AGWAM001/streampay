@@ -122,3 +122,77 @@ soroban contract invoke \
   --expires_at <UNIX_TIMESTAMP>
 ```
 4. Update the bot's automation configuration with the new agent credentials.
+
+## Declaring signing scope (frontend)
+
+The on-chain session-key design above is not shipped, but the frontend still
+signs things today: the sponsored-claim consent key, wallet transactions and
+messages, and passkey assertions. Each of those must declare how narrow its
+authorisation is, and `npm run lint` (in `frontend/`) fails on one that does not.
+
+Put a `@signing-scope` comment directly above the signing call (within eight
+lines; it may continue over following comment lines):
+
+```ts
+// @signing-scope purpose=sponsored-claim-consent domain=CLAIM_DOMAIN_TAG
+//   contract=intent.contractId amount=intent.amount expiry=intent.deadline replay=intent.nonce
+return bytesToHex(keypair.sign(digest));
+```
+
+| Element | Say what bounds it |
+| --- | --- |
+| `purpose` | a short id for what this signature authorises |
+| `domain` | the domain tag bound into the signed bytes, or `none` |
+| `contract` | the contract id it is bound to, or `none` |
+| `amount` | the amount bound, `wallet-prompt` (the wallet shows it), or `none` |
+| `expiry` | the deadline, `tx-timebounds`, a challenge ttl, or `none` |
+| `replay` | `nonce`, `challenge`, `account-sequence`, or `none` |
+
+`none` is a legal, explicit answer, but it must be written down. Empty values,
+`TODO`, `TBD` and `?` count as missing. A **raw-key** call (`Keypair.sign`) signs
+whatever bytes it is handed, so it may not use `none` for `domain`, `contract`,
+`expiry` or `replay`, and the declared `domain` must appear in that file's code.
+
+What the gate recognises, so wrapping does not evade it:
+
+- direct calls: `signTransaction`, `signMessage`, `signAuthEntry`, `.sign(`,
+  `navigator.credentials.get/create`, an Albedo `.tx(`, and injected `deps.sign(`;
+- aliases: `import { signTransaction as s }`, `const s = signTransaction`,
+  `{ signTransaction: s }`;
+- re-exports of a signing primitive (the re-export line is itself a site).
+
+Interface and method declarations are not call sites.
+
+**Sponsor consent-key intents.** A `ClaimIntent` literal must have a bounded
+`deadline`, take its `nonce` from `nextNonce(` (a fresh claim must not reuse or
+peek one) and use the configured contract constant, not a string literal. Static
+analysis cannot see intents assembled at run time, so any file that calls
+`signClaim()` must also call `assertClaimIntentScope(intent, { contractId })`
+first. It throws a `SigningScopeError` naming the element (`contract`, `expiry`
+or `replay`) for an intent aimed at another contract, with a missing or
+over-long deadline, or with a nonce `nextNonce` did not allocate. Raw-key
+discovery signatures go through `assertDiscoveryPayloadScope` the same way.
+
+**Test code.** Tests that sign throwaway payloads say so once per file with
+`// @signing-scope test-only reason="..."`. It is rejected outside test, spec,
+story and mock files, and it needs a reason.
+
+**Allowlist.** A site that cannot carry a comment goes in
+`frontend/scripts/signing-scope-allowlist.json` with the file, the matching
+text and a reason. An entry that no longer matches anything is reported as
+stale, so the list cannot rot. The current entry is the wallet context's
+generic pass-through of a caller-built transaction.
+
+`node scripts/check-signing-scope.mjs --self-test` runs the fixtures in
+`scripts/signing-scope-fixtures.mjs`: accepted declarations plus a seeded
+violation for each rule.
+
+### Nonce and expiry validity
+
+The gate does not accept a declaration that merely names a bound. For raw-key
+signing, `expiry` and `replay` may not be `none`, `n/a`, `never`, `unbounded`,
+`forever` or similar. A sponsor `ClaimIntent` literal must take `deadline`
+straight from `intentDeadline()` and `nonce` straight from `nextNonce(`, not from
+a fallback or arbitrary expression. At runtime `assertDiscoveryPayloadScope`
+requires a nonce of at least 16 characters and an `expiry`/`timestamp` that is a
+positive safe integer, so `NaN`, `Infinity`, zero and negatives are refused.

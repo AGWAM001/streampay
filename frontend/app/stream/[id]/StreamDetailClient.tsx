@@ -45,6 +45,7 @@ import {
   loadOrCreateConsentKey,
   nextNonce,
   requestSponsoredClaim,
+  assertClaimIntentScope,
   signClaim,
   type ClaimIntent,
 } from "@/lib/sponsor";
@@ -390,6 +391,9 @@ export default function StreamDetailClient() {
         nonce: nextNonce(`${SPONSOR_ADDRESS}:${address}`).toString(),
         deadline: intentDeadline(),
       };
+      // Runtime half of the signing-scope gate: refuse an intent for another
+      // contract, without a bounded deadline, or with a stale nonce.
+      assertClaimIntentScope(intent, { contractId: STREAMING_CONTRACT_ID });
       const beneficiarySig = await signClaim(
         loadOrCreateConsentKey(),
         intent

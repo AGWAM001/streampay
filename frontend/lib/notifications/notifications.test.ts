@@ -1,3 +1,4 @@
+// @signing-scope test-only reason="signs throwaway challenge payloads with random keypairs"
 import { describe, it, beforeEach, afterEach, mock } from "node:test";
 import { strict as assert } from "node:assert";
 import { Keypair } from "@stellar/stellar-sdk";

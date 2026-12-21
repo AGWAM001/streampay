@@ -246,6 +246,7 @@ function TxBuilder() {
       }
 
       const ready = rpc.assembleTransaction(tx, simulation).build();
+      // @signing-scope purpose=tx-builder-contract-call domain=none contract=user-selected-contract amount=wallet-prompt expiry=tx-timebounds replay=account-sequence
       const signedXdr = await signTransaction(ready.toXDR());
       const signed = TransactionBuilder.fromXDR(signedXdr, Networks.TESTNET);
       const sent = await server.sendTransaction(signed);

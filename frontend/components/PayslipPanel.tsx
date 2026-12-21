@@ -50,6 +50,7 @@ function previousMonth(): { start: string; end: string } {
 
 async function signWithFreighter(message: string, address: string): Promise<string> {
   const { signMessage } = await import("@stellar/freighter-api");
+  // @signing-scope purpose=payslip-request domain=PAYSLIP_REQUEST_DOMAIN contract=none amount=none expiry=payload-expiry replay=payload-nonce
   const res = await signMessage(message, {
     address,
     networkPassphrase: NETWORK_PASSPHRASE,

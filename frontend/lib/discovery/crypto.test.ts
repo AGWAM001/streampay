@@ -9,6 +9,8 @@ import {
   verifyPartyConsent,
   verifyPartyWithdrawal,
   signCanonicalPayload,
+  assertDiscoveryPayloadScope,
+  DISCOVERY_DOMAIN,
 } from "./crypto.ts";
 import {
   computeRateBucket,
@@ -392,5 +394,59 @@ describe("Discovery Bucketing & k-Anonymity", () => {
     // 4th should have size 1 and low anonymity
     assert.equal(annotated[3].anonymitySetSize, 1);
     assert.equal(annotated[3].anonymityFlag, "low");
+  });
+});
+
+describe("signing scope for raw-key discovery signatures", () => {
+  const scoped = {
+    action: "STREAM_DISCOVERY_CONSENT",
+    domain: DISCOVERY_DOMAIN,
+    contractId: "CCONTRACT",
+    nonce: "7f3a9c2e41b85d60",
+    expiry: 1_800_000_000,
+  };
+
+  it("accepts a domain-tagged payload with a contract, nonce and expiry", () => {
+    assert.doesNotThrow(() => assertDiscoveryPayloadScope(scoped));
+    assert.doesNotThrow(() =>
+      assertDiscoveryPayloadScope({ ...scoped, expiry: undefined, timestamp: 1_800_000_000 }),
+    );
+  });
+
+  it("refuses to sign a payload outside its scope", () => {
+    const kp = Keypair.random();
+    const cases: Array<[string, unknown, RegExp]> = [
+      ["no domain", { ...scoped, domain: undefined }, /domain/],
+      ["another app's domain", { ...scoped, domain: "Other/v1" }, /domain/],
+      ["no contract", { ...scoped, contractId: "" }, /contractId/],
+      ["no nonce", { ...scoped, nonce: undefined }, /nonce/],
+      ["no expiry or timestamp", { ...scoped, expiry: undefined }, /expiry\/timestamp/],
+      ["arbitrary text", "just some bytes", /domain/],
+      ["null", null, /domain/],
+    ];
+    for (const [label, payload, message] of cases) {
+      assert.throws(() => signCanonicalPayload(kp, payload), message, label);
+    }
+  });
+});
+
+describe("assertDiscoveryPayloadScope nonce and expiry validity", () => {
+  const base = { domain: DISCOVERY_DOMAIN, contractId: "C123", nonce: "a1b2c3d4e5f67890abcdef1234567890" };
+  const bad: Array<[string, Record<string, unknown>]> = [
+    ["NaN expiry", { ...base, expiry: Number.NaN }],
+    ["Infinity expiry", { ...base, expiry: Number.POSITIVE_INFINITY }],
+    ["zero expiry", { ...base, expiry: 0 }],
+    ["negative timestamp", { ...base, timestamp: -5 }],
+    ["fractional expiry", { ...base, expiry: 1.5 }],
+    ["blank nonce", { ...base, nonce: "   ", expiry: 1_900_000_000 }],
+    ["token-sized nonce", { ...base, nonce: "1", expiry: 1_900_000_000 }],
+  ];
+  for (const [name, payload] of bad) {
+    it(`refuses ${name}`, () => {
+      assert.throws(() => assertDiscoveryPayloadScope(payload), /outside its scope/);
+    });
+  }
+  it("accepts a real nonce and a positive expiry", () => {
+    assert.doesNotThrow(() => assertDiscoveryPayloadScope({ ...base, expiry: 1_900_000_000 }));
   });
 });

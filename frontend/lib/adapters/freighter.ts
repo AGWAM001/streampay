@@ -78,6 +78,7 @@ export class FreighterAdapter implements WalletAdapter {
   }
 
   async signTransaction(txXdr: string, network: string): Promise<string> {
+    // @signing-scope purpose=freighter-adapter-sign-transaction domain=none contract=caller-built-xdr amount=wallet-prompt expiry=tx-timebounds replay=account-sequence
     const { signedTxXdr, error } = await signTransaction(txXdr, {
       networkPassphrase: network,
     });

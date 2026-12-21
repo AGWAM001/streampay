@@ -759,6 +759,7 @@ export async function prepareWithdrawMax(
 /** Freighter-signs a prepared envelope, returning the signed XDR. */
 export async function signPreparedIntent(xdr: string): Promise<string> {
   const { signTransaction } = await import("@stellar/freighter-api");
+  // @signing-scope purpose=prepared-intent-sign-transaction domain=none contract=caller-built-xdr amount=wallet-prompt expiry=tx-timebounds replay=account-sequence
   const { signedTxXdr } = await signTransaction(xdr, {
     networkPassphrase: NETWORK,
   });

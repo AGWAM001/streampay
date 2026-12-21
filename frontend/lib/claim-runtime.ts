@@ -167,6 +167,7 @@ export class ClaimScheduler {
     this.signAttemptAt.set(claim.id, now);
     this.busy.add(claim.id);
     try {
+      // @signing-scope purpose=scheduled-claim-resign domain=none contract=queued-claim-xdr amount=claim-amount expiry=signedValidUntil replay=account-sequence
       const { signedXdr, signedValidUntil } = await this.deps.sign(claim);
       this.replace(claim.id, { signedXdr, signedValidUntil, lastError: undefined });
     } catch (error) {

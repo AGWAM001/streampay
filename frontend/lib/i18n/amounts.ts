@@ -151,6 +151,10 @@ function groupIntegerDigits(digits: string, shape: LocaleShape): string {
  * Formats an integer amount in the token's smallest unit as a localized,
  * exact decimal string. BigInt all the way through: no digit is ever produced
  * by floating-point arithmetic, so the 7th decimal survives a value of any size.
+ *
+ * `maxFractionDigits` truncates toward zero, so a displayed magnitude is never
+ * larger than the real one. A non-zero amount that would truncate to zero is
+ * shown as `<0.01` (`>-0.01` when negative) rather than as a bare zero.
  */
 export function formatTokenAmount(raw: bigint | string, options: AmountFormatOptions): string {
   const shape = localeShape(options.locale);
@@ -176,6 +180,16 @@ export function formatTokenAmount(raw: bigint | string, options: AmountFormatOpt
   const minFraction = Math.min(options.minFractionDigits ?? 0, maxFraction);
   let fraction = exactFraction.slice(0, maxFraction).replace(/0+$/, "");
   if (fraction.length < minFraction) fraction = fraction.padEnd(minFraction, "0");
+
+  // Truncation must never turn a non-zero amount into a bare "0" (or "0.00"): that
+  // reads as an empty balance. Show the smallest displayable unit with a `<`
+  // (or `>` for a negative amount) instead: "<0.01", ">-0.01".
+  const shownIsZero = whole === "0" && /^0*$/.test(exactFraction.slice(0, maxFraction));
+  if (abs !== 0n && shownIsZero) {
+    const unit = maxFraction > 0 ? `0${shape.decimal}${"0".repeat(maxFraction - 1)}1` : "1";
+    const text = toLocaleDigits(unit, shape);
+    return negative ? `>${shape.minus}${text}` : `<${text}`;
+  }
 
   const groupedWhole = useGrouping ? groupIntegerDigits(whole, shape) : whole;
   const body = fraction ? `${groupedWhole}${shape.decimal}${fraction}` : groupedWhole;
@@ -313,7 +327,7 @@ export function parseTokenAmount(
     const decimalChar = body[lastIndex];
     const groupingChar = decimalChar === "." ? "," : ".";
     const head = body.slice(0, lastIndex);
-    if (!validGroups(head, groupingChar)) return { ok: false, reason: "bad-grouping" };
+    if (!validGroups(head, groupingChar, shape)) return { ok: false, reason: "bad-grouping" };
     integerDigits = head.split(groupingChar).join("");
     fractionDigits = body.slice(lastIndex + 1);
   } else {
@@ -332,7 +346,7 @@ export function parseTokenAmount(
     const asGrouping = repeated || (!isDecimalChar && isGroupingChar && tail.length === 3);
 
     if (asGrouping) {
-      if (!validGroups(body, char)) return { ok: false, reason: "bad-grouping" };
+      if (!validGroups(body, char, shape)) return { ok: false, reason: "bad-grouping" };
       integerDigits = body.split(char).join("");
       fractionDigits = "";
     } else {
@@ -352,14 +366,27 @@ export function parseTokenAmount(
   return { ok: true, value: negative ? -value : value };
 }
 
-/** True when `head` is 1..3 digits followed by zero or more exact 3-digit groups. */
-function validGroups(head: string, groupingChar: string): boolean {
+/**
+ * True when `head` is 1..3 digits followed by zero or more exact 3-digit groups,
+ * or, for a locale whose secondary group differs (`hi-IN`: 3;2;2), a first group
+ * of up to `secondaryGroup` digits, middle groups of exactly `secondaryGroup`
+ * digits and a last group of exactly `primaryGroup`. Without the second form the
+ * parser rejected the very string `formatTokenAmount` produces for `hi-IN`.
+ */
+function validGroups(head: string, groupingChar: string, shape: LocaleShape): boolean {
   if (head === "") return false;
   const groups = head.split(groupingChar);
   if (groups.some((group) => !/^\d+$/.test(group))) return false;
   if (groups.length === 1) return true;
-  if (groups[0]!.length > 3) return false;
-  return groups.slice(1).every((group) => group.length === 3);
+  if (groups[0]!.length <= 3 && groups.slice(1).every((group) => group.length === 3)) return true;
+  if (shape.secondaryGroup === shape.primaryGroup) return false;
+  const last = groups[groups.length - 1]!;
+  const middle = groups.slice(1, -1);
+  return (
+    groups[0]!.length <= shape.secondaryGroup &&
+    middle.every((group) => group.length === shape.secondaryGroup) &&
+    last.length === shape.primaryGroup
+  );
 }
 
 /**

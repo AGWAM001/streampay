@@ -46,9 +46,34 @@ export function hashCanonicalPayload(payload: unknown): Buffer {
 }
 
 /**
+ * Runtime half of the signing-scope gate: a raw key signs whatever bytes it is
+ * handed, so refuse any payload that is not domain-tagged, bound to a contract,
+ * and carrying a single-use nonce and an expiry or timestamp.
+ */
+export function assertDiscoveryPayloadScope(payload: unknown): void {
+  const p = payload as Record<string, unknown> | null;
+  const missing: string[] = [];
+  if (!p || typeof p !== "object") missing.push("domain", "contractId", "nonce", "expiry/timestamp");
+  else {
+    if (p.domain !== DISCOVERY_DOMAIN) missing.push("domain");
+    if (typeof p.contractId !== "string" || !p.contractId) missing.push("contractId");
+    // A single-use nonce, not a blank or token-sized placeholder.
+    if (typeof p.nonce !== "string" || p.nonce.trim().length < 16) missing.push("nonce");
+    // A real, positive instant: NaN, Infinity, zero and negatives bound nothing.
+    const instant = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+    if (!instant(p.expiry) && !instant(p.timestamp)) missing.push("expiry/timestamp");
+  }
+  if (missing.length) {
+    throw new Error(`Refusing to sign a discovery payload outside its scope; missing or wrong: ${missing.join(", ")}`);
+  }
+}
+
+/**
  * Signs a canonical payload with a Keypair and returns a base64-encoded Ed25519 signature.
  */
+// @signing-scope purpose=discovery-consent-or-withdraw domain=DISCOVERY_DOMAIN contract=payload.contractId amount=none expiry=payload.expiry-or-timestamp replay=payload.nonce
 export function signCanonicalPayload(keypair: Keypair, payload: unknown): string {
+  assertDiscoveryPayloadScope(payload);
   const digest = hashCanonicalPayload(payload);
   return Buffer.from(keypair.sign(digest)).toString("base64");
 }

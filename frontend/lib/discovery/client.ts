@@ -36,6 +36,7 @@ export async function signConsentWithFreighter(params: {
 
   const payloadString = canonicalJsonStringify(canonicalMessage);
 
+  // @signing-scope purpose=discovery-consent domain=DISCOVERY_DOMAIN contract=params.contractId amount=none expiry=params.expiry replay=params.nonce
   const res = await signMessage(payloadString, {
     address: params.signerAddress,
     networkPassphrase: params.network,
@@ -80,6 +81,7 @@ export async function signWithdrawWithFreighter(params: {
 
   const payloadString = canonicalJsonStringify(canonicalMessage);
 
+  // @signing-scope purpose=discovery-withdraw domain=DISCOVERY_DOMAIN contract=params.contractId amount=none expiry=params.timestamp replay=params.nonce
   const res = await signMessage(payloadString, {
     address: params.signerAddress,
     networkPassphrase: params.network,

@@ -1,3 +1,4 @@
+// @signing-scope test-only reason="signs throwaway payroll payloads with random keypairs"
 import { describe, expect, it } from "vitest";
 import { Keypair } from "@stellar/stellar-sdk";
 
