@@ -13,6 +13,7 @@ import {
   type AddressTotalsRow,
   type AnalyticsConfig,
   type AnalyticsSnapshot,
+  type AssetAggregatesRow,
   type AssetTotalsRow,
   type GateResult,
   type JournalEvent,
@@ -609,6 +610,80 @@ export class AnalyticsStore {
       cancellations: BigInt(String(row.cancellations)),
       withdrawals: BigInt(String(row.withdrawals)),
     }));
+  }
+
+
+  /**
+   * Per-asset volume and claim aggregates over a window (#866), summed from
+   * the accrual buckets the fold already maintains — no parallel pipeline,
+   * so replay/out-of-order behaviour is exactly the fold's idempotency.
+   * The window is bucket-aligned: a bucket counts when its start falls in
+   * `[fromMs, toMs]`, with `fromMs` floored to its bucket start so a window
+   * opening mid-bucket still includes that bucket's flows. Amounts are
+   * summed as BigInt in process, never through SQL numeric affinity, and
+   * assets are never combined. A requested token with no buckets in the
+   * window answers a zero row, not an error; an asset with claims but no
+   * creations in the window is counted, not dropped.
+   */
+  readAssetAggregates(options: { token?: string; fromMs?: number; toMs?: number } = {}): AssetAggregatesRow[] {
+    const clauses: string[] = [];
+    const params: Record<string, unknown> = {};
+    if (options.token) {
+      clauses.push("token = @token");
+      params.token = options.token;
+    }
+    if (options.fromMs !== undefined) {
+      clauses.push("bucket_start_ms >= @fromMs");
+      params.fromMs = bucketStart(options.fromMs, this.config.bucketMs);
+    }
+    if (options.toMs !== undefined) {
+      clauses.push("bucket_start_ms <= @toMs");
+      params.toMs = options.toMs;
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(`SELECT * FROM ${TABLES.accrual_buckets} ${where} ORDER BY token ASC, bucket_start_ms ASC`)
+      .all(params) as Array<Record<string, unknown>>;
+
+    const byToken = new Map<string, AssetAggregatesRow>();
+    const rowFor = (token: string): AssetAggregatesRow => {
+      const existing = byToken.get(token);
+      if (existing) return existing;
+      const row: AssetAggregatesRow = {
+        token,
+        streams_created: 0n,
+        funded_volume: 0n,
+        claim_count: 0n,
+        claimed_volume: 0n,
+        cancellations: 0n,
+        streams_active: 0n,
+        settled_volume: 0n,
+        refunded_volume: 0n,
+      };
+      byToken.set(token, row);
+      return row;
+    };
+    for (const row of rows) {
+      const aggregate = rowFor(String(row.token));
+      aggregate.streams_created += BigInt(String(row.streams_created));
+      aggregate.funded_volume += BigInt(String(row.funded));
+      aggregate.claim_count += BigInt(String(row.withdrawals));
+      aggregate.claimed_volume += BigInt(String(row.claimed));
+      aggregate.cancellations += BigInt(String(row.cancellations));
+      aggregate.settled_volume += BigInt(String(row.settled));
+      aggregate.refunded_volume += BigInt(String(row.refunded));
+    }
+    if (options.token) rowFor(options.token);
+    // Active count is current state, not a window flow: read it from
+    // asset_totals for every asset in the result.
+    const activeRows = this.db
+      .prepare(`SELECT token, streams_active FROM ${TABLES.asset_totals}`)
+      .all() as Array<Record<string, unknown>>;
+    for (const row of activeRows) {
+      const aggregate = byToken.get(String(row.token));
+      if (aggregate) aggregate.streams_active = BigInt(String(row.streams_active));
+    }
+    return [...byToken.values()].sort((a, b) => (a.token < b.token ? -1 : a.token > b.token ? 1 : 0));
   }
 
   /**

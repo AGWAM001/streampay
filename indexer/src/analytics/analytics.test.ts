@@ -1062,3 +1062,152 @@ test("analytics HTTP surface serializes amounts and enforces freshness", async (
   assert.equal(stale.json["code"], "stale_view");
   assert.equal((await request("/api/analytics/assets?min_ledger=nope")).status, 400);
 });
+
+test("per-asset aggregates match hand-computed fixture totals per window", (t) => {
+  const store = new StreamStore(":memory:");
+  t.after(() => store.close());
+  const tokenB = "CtokenB";
+  // Stream 1 (TOKEN): created 1000, topped up 200, claimed 100, then
+  // cancelled settling 300 to the recipient and refunding 600 — all inside
+  // the first hourly bucket. Stream 2 (tokenB): created 500 in the first
+  // bucket, claimed 50 in the second bucket (ledger 4000 is past the hour).
+  store.ingest(created("agg-create-1", "1", 1000n));
+  store.ingest(event("agg-topup-1", "stream_topped_up", 15, { sender: SENDER, amount: 200n, new_deposit: 1200n }));
+  store.ingest(event("agg-withdraw-1", "withdrawn", 20, { recipient: RECIPIENT, amount: 100n, withdrawn_total: 100n }));
+  store.ingest(event("agg-cancel-1", "stream_cancelled", 30, { cancelled_by: SENDER, recipient_amount: 300n, sender_amount: 600n }));
+  store.ingest(event("agg-create-2", "stream_created", 40, {
+    sender: SENDER,
+    recipient: RECIPIENT,
+    token: tokenB,
+    deposit: 500n,
+    start_time: BigInt(BASE_SEC),
+    end_time: BigInt(BASE_SEC + 10000),
+    cancelable: true,
+  }, "2"));
+  store.ingest(event("agg-withdraw-2", "withdrawn", 4000, { recipient: RECIPIENT, amount: 50n, withdrawn_total: 50n }, "2"));
+  drain(store.analytics);
+
+  const all = store.analytics.readAssetAggregates();
+  assert.equal(all.length, 2, "assets are never combined into one row");
+  const byToken = new Map(all.map((row) => [row.token, row]));
+  assert.deepEqual(byToken.get(TOKEN), {
+    token: TOKEN,
+    streams_created: 1n,
+    funded_volume: 1200n,
+    claim_count: 1n,
+    claimed_volume: 100n,
+    cancellations: 1n,
+    streams_active: 0n,
+    settled_volume: 300n,
+    refunded_volume: 600n,
+  });
+  assert.deepEqual(byToken.get(tokenB), {
+    token: tokenB,
+    streams_created: 1n,
+    funded_volume: 500n,
+    claim_count: 1n,
+    claimed_volume: 50n,
+    cancellations: 0n,
+    streams_active: 1n,
+    settled_volume: 0n,
+    refunded_volume: 0n,
+  });
+
+  // Second bucket only: tokenB has a claim but no creation in the window,
+  // and is counted rather than dropped; TOKEN has no activity at all.
+  const secondHour = store.analytics.readAssetAggregates({ fromMs: BASE_MS + 3_600_000, toMs: BASE_MS + 7_200_000 });
+  assert.deepEqual(secondHour, [{
+    token: tokenB,
+    streams_created: 0n,
+    funded_volume: 0n,
+    claim_count: 1n,
+    claimed_volume: 50n,
+    cancellations: 0n,
+    streams_active: 1n,
+    settled_volume: 0n,
+    refunded_volume: 0n,
+  }]);
+
+  // Single-asset filter, unknown asset zeros, and empty window.
+  assert.equal(store.analytics.readAssetAggregates({ token: TOKEN })[0]?.funded_volume, 1200n);
+  const unknown = store.analytics.readAssetAggregates({ token: "Cunknown" });
+  assert.equal(unknown.length, 1);
+  assert.equal(unknown[0]?.claimed_volume, 0n);
+  assert.deepEqual(
+    store.analytics.readAssetAggregates({ fromMs: BASE_MS + 86_400_000, toMs: BASE_MS + 90_000_000 }),
+    [],
+  );
+
+  // Replay is idempotent through the fold: re-ingesting changes nothing.
+  store.ingest(created("agg-create-1", "1", 1000n));
+  drain(store.analytics);
+  assert.equal(store.analytics.readAssetAggregates({ token: TOKEN })[0]?.funded_volume, 1200n);
+});
+
+test("per-asset aggregates HTTP surface validates the window and auth", async (t) => {
+  const token = `C${"B".repeat(55)}`;
+  const store = new StreamStore(":memory:");
+  t.after(() => store.close());
+  store.ingest(event("agg-http-create", "stream_created", 10, {
+    sender: `G${"A".repeat(55)}`,
+    recipient: `G${"C".repeat(55)}`,
+    token,
+    deposit: 1000n,
+    start_time: BigInt(BASE_SEC),
+    end_time: BigInt(BASE_SEC + 100),
+  }));
+  const metrics = new AnalyticsMetrics();
+  const refresher = new AnalyticsRefresher(store.analytics, metrics);
+  const app = createApp(
+    store,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { refresher, metrics, apiToken: "analytics-test-token" }
+  );
+  const server: Server = createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const port = (server.address() as { port: number }).port;
+  const base = `http://127.0.0.1:${port}`;
+  const headers = { authorization: "Bearer analytics-test-token" };
+
+  assert.equal((await fetch(`${base}/api/analytics/assets/aggregates`)).status, 401);
+  assert.equal((await fetch(`${base}/api/analytics/assets/aggregates`, { headers })).status, 200);
+  const refresh = await fetch(`${base}/api/analytics/refresh`, { method: "POST", headers });
+  assert.equal(refresh.status, 200);
+
+  const ok = await fetch(`${base}/api/analytics/assets/aggregates?token=${token}`, { headers });
+  assert.equal(ok.status, 200);
+  const body = await ok.json() as { data: { assets: Array<Record<string, unknown>> } };
+  assert.equal(body.data.assets[0]?.["funded_volume"], "1000", "amounts serialize as integer strings");
+  assert.equal(body.data.assets[0]?.["streams_created"], "1");
+
+  const inverted = await fetch(`${base}/api/analytics/assets/aggregates?from_ms=2000&to_ms=1000`, { headers });
+  assert.equal(inverted.status, 400);
+  const tooLarge = await fetch(
+    `${base}/api/analytics/assets/aggregates?from_ms=0&to_ms=${400 * 24 * 60 * 60 * 1000}`,
+    { headers },
+  );
+  assert.equal(tooLarge.status, 400);
+  // The cap applies to every request shape, not only both-bounds windows:
+  // a lone from_ms resolves to_ms to now, so an ancient start is rejected.
+  const loneFrom = await fetch(`${base}/api/analytics/assets/aggregates?from_ms=0`, { headers });
+  assert.equal(loneFrom.status, 400);
+  // A lone to_ms resolves from_ms to one maximum window before it and the
+  // resolved bounds are echoed.
+  const loneTo = await fetch(`${base}/api/analytics/assets/aggregates?to_ms=${BASE_MS}`, { headers });
+  assert.equal(loneTo.status, 200);
+  const loneToBody = await loneTo.json() as { data: { window: { from_ms: number; to_ms: number } } };
+  assert.equal(loneToBody.data.window.to_ms, BASE_MS);
+  assert.equal(loneToBody.data.window.from_ms, BASE_MS - 366 * 24 * 60 * 60 * 1000);
+  const unknown = await fetch(`${base}/api/analytics/assets/aggregates?token=Cunknown`, { headers });
+  assert.equal(unknown.status, 200);
+  const unknownBody = await unknown.json() as { data: { assets: Array<Record<string, unknown>> } };
+  assert.equal(unknownBody.data.assets[0]?.["funded_volume"], "0");
+});

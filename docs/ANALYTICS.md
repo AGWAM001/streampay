@@ -166,11 +166,30 @@ overstating the depth trusts spoofable forwarding headers.
 | `GET` | `/api/analytics/views` | View definitions, watermarks, lag, SLO and dirty state |
 | `GET` | `/api/analytics/addresses/:address` | Address totals; optional `role`, `token`, and gate parameters |
 | `GET` | `/api/analytics/assets` | Asset totals; optional `token` and gate parameters |
+| `GET` | `/api/analytics/assets/aggregates` | Per-asset volume/claim aggregates; optional `token`, `from_ms`, `to_ms`, and gates |
 | `GET` | `/api/analytics/accrual` | Buckets; optional `token`, `from_ms`, `to_ms`, `limit` (1–10000), and gates |
 | `GET` | `/api/analytics/forecast` | Rate-ladder projection; requires `token`, optional `at_ms`, `horizon_ms`, and gates |
 | `POST` | `/api/analytics/refresh` | Run one budgeted worker tick |
 | `POST` | `/api/analytics/rebuild` | Atomically rebuild; optional JSON `{ "reason": "..." }` |
 | `GET` | `/api/analytics/refresh/stats` | Durable store counters and worker counters |
+
+Per-asset aggregates (`GET /api/analytics/assets/aggregates`, #866) sum the
+accrual buckets over an optional time window, so there is no parallel
+pipeline and replay behaviour is exactly the fold's idempotency. Each asset
+row carries `streams_created`, `funded_volume` (created plus topped-up),
+`claim_count` and `claimed_volume` (withdrawals), `cancellations`,
+`streams_active` (currently active streams at read time, not windowed),
+and `settled_volume`/`refunded_volume` from cancellations — cancel/refund
+amounts never double-count as claims. Amounts and counts are integer
+smallest-unit strings; assets are never summed together and there is no
+cross-asset total. The window is bucket-aligned (`from_ms` floors to its
+bucket start, and the response echoes `bucket_ms`), spans at most 366 days,
+and defaults to all-time only when both bounds are omitted. The cap is
+enforced for every request shape: a lone `from_ms` resolves `to_ms` to now
+and a lone `to_ms` resolves `from_ms` to one maximum window before it, with
+the resolved bounds echoed in the response; an inverted or oversized window
+is a `400`. An unknown asset returns a zero row and an empty window an empty
+list, not an error. Aggregates only — no per-address breakdown.
 
 Forecasts integrate materialized rates, not stream rows. The public ladder keeps
 net changes per bucket, while an internal exact-effective-time table retains

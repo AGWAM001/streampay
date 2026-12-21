@@ -188,6 +188,44 @@ export function registerAnalyticsRoutes(app: express.Express, store: AnalyticsSt
     })
   );
 
+
+  app.get(
+    "/api/analytics/assets/aggregates",
+    route(async (req, res) => {
+      const unavailable = disabled(res);
+      if (unavailable) return unavailable;
+      const token = queryText(req.query["token"], "token");
+      const requestedFromMs = queryInt(req.query["from_ms"], "from_ms");
+      const requestedToMs = queryInt(req.query["to_ms"], "to_ms");
+      if (requestedFromMs !== undefined && requestedToMs !== undefined && requestedFromMs > requestedToMs) {
+        throw new RouteError(400, "from_ms must not exceed to_ms");
+      }
+      // A bounded window: at most a year of buckets per asset, so a single
+      // request cannot force an unbounded scan. The cap is enforced for
+      // every request shape: a lone from_ms resolves to_ms to now, a lone
+      // to_ms resolves from_ms to one maximum window before it, and only a
+      // request with neither bound is all-time. Resolved bounds are echoed
+      // in the response window.
+      const MAX_WINDOW_MS = 366 * 24 * 60 * 60 * 1000;
+      let fromMs = requestedFromMs;
+      let toMs = requestedToMs;
+      if (fromMs !== undefined && toMs === undefined) toMs = Date.now();
+      if (toMs !== undefined && fromMs === undefined) fromMs = Math.max(0, toMs - MAX_WINDOW_MS);
+      if (fromMs !== undefined && toMs !== undefined && toMs - fromMs > MAX_WINDOW_MS) {
+        throw new RouteError(400, "window must span at most 366 days");
+      }
+      const gate = readGate(req);
+      return serveGated(res, store, api.metrics, "accrual_buckets", gate, () => ({
+        window: {
+          from_ms: fromMs ?? null,
+          to_ms: toMs ?? null,
+          bucket_ms: store.config.bucketMs,
+        },
+        assets: store.readAssetAggregates({ token, fromMs, toMs }),
+      }));
+    })
+  );
+
   app.get(
     "/api/analytics/templates",
     route(async (req, res) => {

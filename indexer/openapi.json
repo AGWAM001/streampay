@@ -47,6 +47,9 @@
       "name": "Audit"
     },
     {
+      "name": "Analytics"
+    },
+    {
       "name": "Integrations",
       "description": "Zapier, Make, and n8n polling fallback and read actions"
     }
@@ -1300,6 +1303,109 @@
                 "schema": { "$ref": "#/components/schemas/ApiKeyErrorResponse" }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/analytics/assets/aggregates": {
+      "get": {
+        "operationId": "getAssetAggregates",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {
+            "LegacyBearer": []
+          }
+        ],
+        "x-required-scope": "analytics:read",
+        "summary": "Per-asset stream volume and claim aggregates over a time window",
+        "tags": [
+          "Analytics"
+        ],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "description": "Single asset (token contract id) filter. An unknown asset returns a zero row.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from_ms",
+            "in": "query",
+            "required": false,
+            "description": "Window start, epoch milliseconds. Bucket-aligned: floored to the accrual bucket start. Omit both bounds for all-time.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "to_ms",
+            "in": "query",
+            "required": false,
+            "description": "Window end, epoch milliseconds. The window spans at most 366 days.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "min_ledger",
+            "in": "query",
+            "required": false,
+            "description": "Freshness gate: minimum acceptable applied ledger.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "max_lag_events",
+            "in": "query",
+            "required": false,
+            "description": "Freshness gate: maximum acceptable journal lag in events.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "wait_ms",
+            "in": "query",
+            "required": false,
+            "description": "Freshness gate: how long the read may wait for the watermark.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per-asset aggregates summed from the accrual buckets. Amounts and counts are integer strings; assets are never combined and there is no cross-asset total.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetAggregatesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         }
       }
@@ -3894,6 +4000,155 @@
             "items": {
               "$ref": "#/components/schemas/AuditRecord"
             }
+          }
+        }
+      },
+      "AssetAggregatesResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "view",
+          "data",
+          "staleness",
+          "waited_ms"
+        ],
+        "properties": {
+          "view": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "window",
+              "assets"
+            ],
+            "properties": {
+              "window": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "from_ms",
+                  "to_ms",
+                  "bucket_ms"
+                ],
+                "properties": {
+                  "from_ms": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "to_ms": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "bucket_ms": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "assets": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AssetAggregatesRow"
+                }
+              }
+            }
+          },
+          "staleness": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "watermark_event_ms",
+              "watermark_ledger",
+              "watermark_seq",
+              "journal_seq",
+              "lag_events",
+              "lag_ms",
+              "slo_ms",
+              "in_slo",
+              "dirty"
+            ],
+            "properties": {
+              "watermark_event_ms": {
+                "type": "integer"
+              },
+              "watermark_ledger": {
+                "type": "integer"
+              },
+              "watermark_seq": {
+                "type": "integer"
+              },
+              "journal_seq": {
+                "type": "integer"
+              },
+              "lag_events": {
+                "type": "integer"
+              },
+              "lag_ms": {
+                "type": "integer"
+              },
+              "slo_ms": {
+                "type": "integer"
+              },
+              "in_slo": {
+                "type": "boolean"
+              },
+              "dirty": {
+                "type": "boolean"
+              }
+            }
+          },
+          "waited_ms": {
+            "type": "integer"
+          }
+        }
+      },
+      "AssetAggregatesRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "token",
+          "streams_created",
+          "funded_volume",
+          "claim_count",
+          "claimed_volume",
+          "cancellations",
+          "streams_active",
+          "settled_volume",
+          "refunded_volume"
+        ],
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "streams_created": {
+            "type": "string"
+          },
+          "funded_volume": {
+            "type": "string"
+          },
+          "claim_count": {
+            "type": "string"
+          },
+          "claimed_volume": {
+            "type": "string"
+          },
+          "cancellations": {
+            "type": "string"
+          },
+          "streams_active": {
+            "type": "string",
+            "description": "Currently active streams for the asset at read time (not windowed)."
+          },
+          "settled_volume": {
+            "type": "string"
+          },
+          "refunded_volume": {
+            "type": "string"
           }
         }
       },

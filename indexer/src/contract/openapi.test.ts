@@ -845,6 +845,47 @@ describe("indexer read-API routes conform to openapi.json", () => {
     }
 });
 
+  it("GET /api/analytics/assets/aggregates", async () => {
+    // The analytics surface is not registered on the shared harness app, so
+    // exercise the documented operation on an app that carries it, over the
+    // same fixture journal.
+    while (store.analytics.refreshOnce() !== null) {}
+    const metrics = new AnalyticsMetrics();
+    const refresher = new AnalyticsRefresher(store.analytics, metrics);
+    const analyticsApp = createApp(
+      store,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { refresher, metrics },
+    );
+    const analyticsServer = http.createServer(analyticsApp);
+    await new Promise<void>((resolve) => analyticsServer.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = analyticsServer.address() as { port: number };
+      const analyticsBase = `http://127.0.0.1:${address.port}`;
+      const response = await request(analyticsBase, "/api/analytics/assets/aggregates");
+      assert.equal(response.status, 200);
+      assertResponse("getAssetAggregates", response.status, response.json);
+      assert.equal(response.json.data.assets.length, 1);
+      assert.equal(response.json.data.assets[0].streams_created, "1");
+
+      const invalid = await request(analyticsBase, "/api/analytics/assets/aggregates?from_ms=2000&to_ms=1000");
+      assert.equal(invalid.status, 400);
+      assertResponse("getAssetAggregates", invalid.status, invalid.json);
+    } finally {
+      analyticsServer.closeAllConnections?.();
+      await new Promise<void>((resolve) => analyticsServer.close(() => resolve()));
+    }
+  });
   it("exercises #810 webhook self-service and #813 integration endpoints", async () => {
     const keysList = await request(baseUrl, `/api/webhooks/endpoints/${webhookEndpointId}/keys`);
     assertResponse("listWebhookSigningKeys", keysList.status, keysList.json);

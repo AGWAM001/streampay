@@ -54,6 +54,29 @@ export interface AssetTotalsRow {
   rate_per_second: bigint;
 }
 
+/**
+ * Per-asset volume and claim aggregates over a time window (#866), summed
+ * from the accrual buckets the fold already maintains. Amounts are integer
+ * smallest-units; assets are never summed together and there is no
+ * cross-asset total.
+ */
+export interface AssetAggregatesRow {
+  token: string;
+  streams_created: bigint;
+  /** Created plus topped-up volume in the window. */
+  funded_volume: bigint;
+  /** Withdrawal (claim) events in the window. */
+  claim_count: bigint;
+  claimed_volume: bigint;
+  cancellations: bigint;
+  /** Currently active streams for the asset at read time (not windowed). */
+  streams_active: bigint;
+  /** Recipient share settled by cancellations; never counted as claims. */
+  settled_volume: bigint;
+  /** Sender/refund-target share returned by cancellations and adjustments. */
+  refunded_volume: bigint;
+}
+
 export interface AccrualBucketRow {
   token: string;
   bucket_start_ms: number;
