@@ -125,6 +125,32 @@ export function buildCancelStreamOperation(
   );
 }
 
+/** Sender-only pause (#853 bulk pause/resume off-chain orchestration). */
+export function buildPauseStreamOperation(
+  contractId: string,
+  sender: string,
+  streamId: string
+): xdr.Operation {
+  return new Contract(contractId).call(
+    "pause_stream",
+    scAddr(sender),
+    u64(streamId)
+  );
+}
+
+/** Sender-only resume (#853 bulk pause/resume off-chain orchestration). */
+export function buildResumeStreamOperation(
+  contractId: string,
+  sender: string,
+  streamId: string
+): xdr.Operation {
+  return new Contract(contractId).call(
+    "resume_stream",
+    scAddr(sender),
+    u64(streamId)
+  );
+}
+
 /**
  * Builds a `withdraw_many` call on the stream-admin contract (#441):
  * claims the accrued balance of several streams in one transaction, one

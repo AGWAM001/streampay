@@ -8,6 +8,8 @@ export interface BatchActionBarProps {
   onClearInvalidated: () => void;
   onDeselectAll: () => void;
   onTriggerBatchAction: (action: BatchActionType) => void;
+  /** Optional bulk pause/resume entry points (#853); omitted = not offered. */
+  onTriggerStatusAction?: (action: "pause" | "resume") => void;
   isSimulating?: boolean;
 }
 
@@ -17,6 +19,7 @@ export default function BatchActionBar({
   onClearInvalidated,
   onDeselectAll,
   onTriggerBatchAction,
+  onTriggerStatusAction,
   isSimulating = false,
 }: BatchActionBarProps) {
   if (selectedCount === 0 && invalidatedNotices.length === 0) {
@@ -75,6 +78,29 @@ export default function BatchActionBar({
             >
               {isSimulating ? "Simulating..." : `Cancel (${selectedCount})`}
             </button>
+
+            {onTriggerStatusAction && (
+              <>
+                <button
+                  type="button"
+                  className="btn-batch"
+                  disabled={isSimulating}
+                  onClick={() => onTriggerStatusAction("pause")}
+                  title="Preview pausing the selected streams with a reason code"
+                >
+                  Pause ({selectedCount})
+                </button>
+                <button
+                  type="button"
+                  className="btn-batch"
+                  disabled={isSimulating}
+                  onClick={() => onTriggerStatusAction("resume")}
+                  title="Preview resuming the selected streams with a reason code"
+                >
+                  Resume ({selectedCount})
+                </button>
+              </>
+            )}
 
             <button
               type="button"

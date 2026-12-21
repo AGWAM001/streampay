@@ -55,6 +55,7 @@ import BatchStreamForm from "@/components/BatchStreamForm";
 import PayrollPlanningPanel from "@/components/PayrollPlanningPanel";
 import RecipientOnboardingChecklist from "@/components/RecipientOnboardingChecklist";
 import StreamList from "@/components/StreamList";
+import BulkStatusActionPanel from "@/components/BulkStatusActionPanel";
 import TaxLotExport from "@/components/TaxLotExport";
 import PayslipPanel from "@/components/PayslipPanel";
 import WalletButton from "@/components/WalletButton";
@@ -931,7 +932,20 @@ function Home() {
             }
           }}
           onRefresh={(id) => refresh(id)}
+          onBulkStatusAction={(ids) => setBulkSelection(ids)}
         />
+        {bulkSelection.length > 0 && (
+          <BulkStatusActionPanel
+            streams={streams}
+            selectedIds={bulkSelection}
+            operator={address}
+            signer={signTransaction}
+            onApplied={async (ids) => {
+              await Promise.all(ids.map((id) => refresh(id).catch(() => null)));
+            }}
+            onClose={() => setBulkSelection([])}
+          />
+        )}
       </section>
 
       <CommandPalette

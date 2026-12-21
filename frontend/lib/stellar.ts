@@ -31,6 +31,8 @@ import {
 import { sanitizeAddress } from "./privacy.ts";
 import {
   buildCancelStreamOperation,
+  buildPauseStreamOperation,
+  buildResumeStreamOperation,
   buildCreateStreamOperationForDays,
   buildInstantiateTemplateOperation,
   buildWithdrawManyOperation,
@@ -947,6 +949,34 @@ export async function cancelStream(
   await send(
     caller,
     buildCancelStreamOperation(CONTRACT_ID, caller, streamId),
+    () => undefined,
+    signer
+  );
+}
+
+/** Sender-only pause (existing contract path, reused by bulk pause). */
+export async function pauseStream(
+  caller: string,
+  streamId: string,
+  signer: TxSigner
+): Promise<void> {
+  await send(
+    caller,
+    buildPauseStreamOperation(CONTRACT_ID, caller, streamId),
+    () => undefined,
+    signer
+  );
+}
+
+/** Sender-only resume (existing contract path, reused by bulk resume). */
+export async function resumeStream(
+  caller: string,
+  streamId: string,
+  signer: TxSigner
+): Promise<void> {
+  await send(
+    caller,
+    buildResumeStreamOperation(CONTRACT_ID, caller, streamId),
     () => undefined,
     signer
   );

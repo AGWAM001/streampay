@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   readAvailableAction,
   readRefundTargetAction,
@@ -131,6 +131,18 @@ export default function StreamDetailClient({
 
   const available = live.available;
   const displayAvailable = live.displayAvailable;
+  const actionHistory = useMemo(() => {
+    if (!address || typeof window === "undefined") return [];
+    try {
+      return streamActionHistory(
+        loadBulkActionRecords(window.localStorage, address),
+        id,
+      );
+    } catch {
+      return [];
+    }
+  }, [address, id]);
+
   const snapshot = live.snapshot ?? snapshotFromStream(initialStream);
   const error =
     (live.error ? describeError(live.error) : "") || actionError;
@@ -470,6 +482,25 @@ export default function StreamDetailClient({
           </p>
         </section>
       )}
+
+      <section className="card" aria-labelledby="pause-history-heading">
+        <h2 id="pause-history-heading">Pause / resume history (off-chain)</h2>
+        {actionHistory.length === 0 ? (
+          <p className="muted">
+            No recorded pause/resume actions for this stream in this browser.
+          </p>
+        ) : (
+          <ul>
+            {[...actionHistory].reverse().map((record) => (
+              <li key={record.id}>
+                {new Date(record.at * 1000).toISOString()} · {record.action} ·{" "}
+                {BULK_REASON_LABELS[record.reasonCode] ?? record.reasonCode}
+                {record.note ? ` — ${record.note}` : ""} · {record.outcome}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       <StreamTimeline stream={stream} decimals={assetMeta?.decimals ?? 7} />
 

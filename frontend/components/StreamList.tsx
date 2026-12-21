@@ -17,6 +17,7 @@ export default function StreamList({
   onTopUp,
   onCancel,
   onRefresh,
+  onBulkStatusAction,
 }: {
   streams: StreamView[];
   onWithdraw: (id: string, amount: string) => Promise<void>;
@@ -30,6 +31,12 @@ export default function StreamList({
   onTopUp: (id: string, amount: string) => Promise<void>;
   onCancel: (id: string) => Promise<void>;
   onRefresh: (id: string) => void | Promise<void>;
+  /**
+   * Opens the bulk pause/resume preview for the selected streams (#853).
+   * Selection checkboxes are shown whenever this is provided, even without
+   * the batch-claim flag. Sender-only authority is enforced in the preview.
+   */
+  onBulkStatusAction?: (ids: string[]) => void;
 }) {
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<string[]>(() => {
@@ -48,7 +55,8 @@ export default function StreamList({
   }
 
   const batching = Boolean(onClaimBatch);
-  const atCap = selected.length >= MAX_WITHDRAW_BATCH;
+  const selectable = batching || Boolean(onBulkStatusAction);
+  const atCap = batching && selected.length >= MAX_WITHDRAW_BATCH;
 
   function updateSelection(next: string[]) {
     setSelected(next);
@@ -64,6 +72,25 @@ export default function StreamList({
 
   return (
     <>
+      {onBulkStatusAction && (
+        <div className="row">
+          <button
+            type="button"
+            disabled={selected.length === 0}
+            onClick={() => {
+              if (onBulkStatusAction && selected.length > 0) {
+                onBulkStatusAction([...selected]);
+              }
+            }}
+            aria-label={`Open bulk pause or resume preview for the ${selected.length} selected stream(s)`}
+          >
+            Bulk pause / resume ({selected.length})
+          </button>
+          <span className="muted">
+            Preview each stream&apos;s transition and choose a reason code before confirming.
+          </span>
+        </div>
+      )}
       {batching && (
         <div className="row">
           <button
@@ -89,10 +116,10 @@ export default function StreamList({
         <caption className="sr-only">Your payment streams</caption>
         <thead>
           <tr>
-            {batching && (
+            {selectable && (
               <th scope="col">
                 <label className="sr-only" htmlFor="stream-select-all">
-                  Select all streams for a batch claim
+                  Select all streams
                 </label>
                 <input
                   id="stream-select-all"
@@ -102,7 +129,7 @@ export default function StreamList({
                     const next = e.target.checked
                       ? streams
                           .map((stream) => stream.id)
-                          .slice(0, MAX_WITHDRAW_BATCH)
+                          .slice(0, batching ? MAX_WITHDRAW_BATCH : streams.length)
                       : [];
                     updateSelection(next);
                   }}
@@ -125,10 +152,10 @@ export default function StreamList({
 
             return (
               <tr key={s.id} className={selected.includes(s.id) ? "selected-row" : undefined}>
-                {batching && (
+                {selectable && (
                   <td>
                     <label className="sr-only" htmlFor={`stream-select-${s.id}`}>
-                      Select stream #{s.id} for a batch claim
+                      Select stream #{s.id}
                     </label>
                     <input
                       id={`stream-select-${s.id}`}
