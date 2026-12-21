@@ -37,17 +37,28 @@
 //! Decoders and request builders are also exported individually
 //! (`decode_get_stream_result`, `get_stream_args`, …) for callers that already
 //! have an `ScVal` result and do not want a client wrapper.
+//!
+//! [`create_stream::CreateStreamBuilder`] is the hand-written, locally
+//! validating builder for the spec's `create_stream` arguments. It produces
+//! [`create_stream::CreateStreamArgs`], which encodes to the seven contract
+//! arguments in spec order; the typed builder is compile-time safe about
+//! required fields and returns every rule violation in one error.
 
 #![forbid(unsafe_code)]
 
 use stellar_strkey::{ed25519, Strkey};
 use stellar_xdr::{AccountId, ContractId, Hash, PublicKey, ScAddress, ScError, ScVal, Uint256};
 
+pub mod create_stream;
 pub mod error_taxonomy;
 mod generated;
 pub mod subscription;
 pub mod vectors;
 
+pub use create_stream::{
+    CreateStreamArgs, CreateStreamBuilder, CreateStreamValidationError,
+    CreateStreamValidationErrors, ReadyCreateStreamBuilder, CREATE_STREAM,
+};
 pub use error_taxonomy::{
     classify_contract_error, synthetic_taxonomy, ErrorCategory, ErrorTaxonomy,
 };

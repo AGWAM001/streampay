@@ -20,7 +20,35 @@ cd sdks/rust && cargo test # conformance vectors + doctests
 `src/generated.rs` is generated: change `sdks/spec/streampay.spec.json` (or the
 contract, then re-derive the spec) and regenerate. `src/lib.rs` is hand-written
 and holds the transport trait and the shared error types; `src/vectors.rs` is
-the cross-language conformance decoder.
+the cross-language conformance decoder. `src/create_stream.rs` is hand-written
+as well: it adds a validating builder for the spec's mutating `create_stream`
+arguments without touching generated code or submitting anything.
+
+## Creating stream arguments locally
+
+Use `CreateStreamBuilder` to assemble exactly the seven spec arguments. All
+required fields are tracked by typestate (`build()` does not exist until they
+are set), and every failing contract rule is returned together in one error:
+
+```rust
+use streampay_sdk::CreateStreamBuilder;
+
+let args = CreateStreamBuilder::new()
+    .sender("CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M")
+    .recipient("CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4")
+    .token("CBEPDNVYXQGWB5YUBXKJWYJA7OXTZW5LFLNO5JRRGE6Z6C5OSUZPCCEL")
+    .deposit_amount(10_000_000)
+    .start_time(0)
+    .end_time(3_600)
+    .build()
+    .expect("valid arguments");
+
+assert_eq!(args.encode().expect("valid addresses").len(), 7);
+```
+
+`examples/create_stream.rs` rebuilds the arguments from
+`sdks/vectors/create-stream.json` and checks the resulting shape against the
+vector's decoded envelope. Run it with `cargo run --quiet --example create_stream`.
 
 ## Conformance vectors
 
