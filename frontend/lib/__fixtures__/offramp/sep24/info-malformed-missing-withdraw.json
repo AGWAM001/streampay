@@ -1,0 +1,7 @@
+{
+  "deposit": {
+    "USDC": {
+      "enabled": true
+    }
+  }
+}

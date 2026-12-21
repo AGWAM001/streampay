@@ -1,0 +1,12 @@
+{
+  "transaction": {
+    "id": "tx_fixture_puts_02",
+    "kind": "withdrawal",
+    "status": "pending_user_transfer_start",
+    "status_eta": "120",
+    "amount_in": 500,
+    "withdraw_anchor_account": "GANCHORCUSTODYEXAMPLE00000000000000000000000000000000005",
+    "withdraw_memo": "900123",
+    "withdraw_memo_type": "id"
+  }
+}

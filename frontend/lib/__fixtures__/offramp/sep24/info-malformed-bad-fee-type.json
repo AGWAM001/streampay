@@ -1,0 +1,8 @@
+{
+  "withdraw": {
+    "USDC": {
+      "enabled": true,
+      "fee_fixed": true
+    }
+  }
+}

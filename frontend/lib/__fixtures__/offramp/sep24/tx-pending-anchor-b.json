@@ -1,0 +1,12 @@
+{
+  "transaction": {
+    "id": "tx_fixture_pa_02",
+    "kind": "withdrawal",
+    "status": "pending_anchor",
+    "amount_in": 1000,
+    "amount_out": 996.5,
+    "amount_fee": 3.5,
+    "external_transaction_id": "ext_ref_fixture_02",
+    "custom_clearing_rail": "sepa_instant"
+  }
+}

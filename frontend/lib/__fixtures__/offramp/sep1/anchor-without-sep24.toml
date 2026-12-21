@@ -1,0 +1,8 @@
+# Minimal SEP-1 stellar.toml without TRANSFER_SERVER_SEP0024
+VERSION=2.0.0
+NETWORK_PASSPHRASE='Public Global Stellar Network ; September 2015'
+TRANSFER_SERVER="https://legacy-anchor.example.test/sep6"
+
+[[CURRENCIES]]
+code="USDC"
+issuer="GISSUEREXAMPLEUSDC00000000000000000000000000000000000002"

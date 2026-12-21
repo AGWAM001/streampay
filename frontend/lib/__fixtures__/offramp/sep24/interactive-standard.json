@@ -1,0 +1,6 @@
+{
+  "type": "interactive_customer_info_needed",
+  "url": "https://anchor.example.test/sep24/interactive?transaction_id=tx_fixture_001",
+  "id": "tx_fixture_001",
+  "extra_anchor_hint": "popup_recommended"
+}

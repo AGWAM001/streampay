@@ -1,0 +1,8 @@
+{
+  "transaction": {
+    "id": "tx_fixture_err_02",
+    "status": "error",
+    "required_info_message": "Additional verification required",
+    "unknown_error_code": "E_CORRIDOR_PAUSED"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "transaction": {
+    "kind": "withdrawal",
+    "status": "pending_anchor"
+  }
+}

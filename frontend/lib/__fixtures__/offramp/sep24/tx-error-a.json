@@ -1,0 +1,10 @@
+{
+  "transaction": {
+    "id": "tx_fixture_err_01",
+    "kind": "withdrawal",
+    "status": "error",
+    "status_eta": null,
+    "message": "Jurisdiction not supported for selected corridor",
+    "started_at": "2026-01-15T10:00:00Z"
+  }
+}

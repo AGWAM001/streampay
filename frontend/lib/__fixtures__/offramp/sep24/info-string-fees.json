@@ -1,0 +1,21 @@
+{
+  "withdraw": {
+    "USDC": {
+      "enabled": true,
+      "fee_fixed": "2.00",
+      "fee_percent": "0.25",
+      "min_amount": "10",
+      "max_amount": "25000.50",
+      "types": {
+        "ach_payout": {
+          "fields": {
+            "dest": { "description": "payout destination" }
+          }
+        }
+      }
+    }
+  },
+  "fee": {
+    "enabled": true
+  }
+}

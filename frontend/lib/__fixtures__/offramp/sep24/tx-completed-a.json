@@ -1,0 +1,15 @@
+{
+  "transaction": {
+    "id": "tx_fixture_comp_01",
+    "kind": "withdrawal",
+    "status": "completed",
+    "amount_in": "250.00",
+    "amount_out": "246.00",
+    "amount_fee": "4.00",
+    "asset_code": "USDC",
+    "stellar_transaction_id": "0000000000000000000000000000000000000000000000000000000000000002",
+    "started_at": "2026-01-15T10:00:00Z",
+    "completed_at": "2026-01-15T11:30:00Z",
+    "refunded": false
+  }
+}

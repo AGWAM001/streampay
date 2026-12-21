@@ -1,0 +1,6 @@
+{
+  "type": "interactive_customer_info_needed",
+  "url": "https://anchor.example.test/sep24/interactive?transaction_id=tx_fixture_002&asset_code=USDC&locale=en-US&theme=light&callback=https%3A%2F%2Fapp.example.test%2Freturn&flow=offramp&corridor=sepa&client=streampay&version=2&pad=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "id": "tx_fixture_002",
+  "unknown_field": 42
+}

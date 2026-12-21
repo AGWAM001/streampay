@@ -1,0 +1,5 @@
+{
+  "type": "interactive_customer_info_needed",
+  "url": "http://insecure-anchor.example.test/sep24/interactive?transaction_id=tx_fixture_003",
+  "id": "tx_fixture_003"
+}

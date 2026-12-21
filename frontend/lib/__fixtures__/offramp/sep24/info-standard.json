@@ -1,0 +1,36 @@
+{
+  "withdraw": {
+    "USDC": {
+      "enabled": true,
+      "fee_fixed": 1.5,
+      "fee_percent": 0.1,
+      "min_amount": 5.0,
+      "max_amount": 10000.0,
+      "anchor_custom_note": "ach_next_day"
+    },
+    "EURC": {
+      "enabled": true,
+      "fee_fixed": 1.2,
+      "fee_percent": 0.1,
+      "min_amount": 5.0,
+      "max_amount": 10000.0
+    }
+  },
+  "deposit": {
+    "USDC": {
+      "enabled": true
+    }
+  },
+  "features": {
+    "account_creation": false,
+    "claimable_balances": true
+  },
+  "fee": {
+    "enabled": true,
+    "authentication_required": false,
+    "description": "Fee schedule varies by asset"
+  },
+  "_unknown_anchor_metadata": {
+    "region": "global"
+  }
+}

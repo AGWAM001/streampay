@@ -227,6 +227,18 @@ node scripts/anchor_offramp_demo.js
 
 ---
 
+## 7. Adding Recorded SEP-1 / SEP-24 Conformance Fixtures
+
+Offline conformance fixtures for the SEP-1 (`stellar.toml`) and SEP-24 parsers live under `frontend/lib/__fixtures__/offramp/` and are exercised by `frontend/lib/offramp/conformance.spec.ts`.
+
+To add a new recorded payload shape:
+1. Save the sanitized JSON or TOML file under `frontend/lib/__fixtures__/offramp/sep1/` or `sep24/`.
+2. **Sanitize before committing**:
+   - Replace real Stellar addresses with synthetic `GANCHOR...` / `GISSUER...` placeholders and never include `S...` secret seeds.
+   - Strip all auth tokens (`Bearer`, JWTs, `access_token`, `refresh_token`) and all KYC/bank-account keys (`kyc_status`, `iban`, `routing_number`, `bank_account`, `ssn`, etc.).
+   - Use `https://anchor.example.test/...` for valid URLs (or `http://...` only in explicit negative fixtures).
+3. Document the fixture's provenance (recorded vs. hand-authored from spec) in `frontend/lib/__fixtures__/offramp/README.md`.
+4. Add a conformance assertion in `frontend/lib/offramp/conformance.spec.ts` and run `npm test` in `frontend/`.
 ## 7. Runbook: Failure Taxonomy, Recovery States & Operator Guidance (#776)
 
 StreamPay is **anchor-agnostic** by design: there is no named anchor partner, no availability commitment, and no anchor-specific code path outside a generic SEP-1/24/38 client (`frontend/lib/anchor-live.ts`, recovery taxonomy in `frontend/lib/offramp.ts`). StreamPay never holds fiat, never collects or stores KYC/bank details, and never custodies funds in this flow.

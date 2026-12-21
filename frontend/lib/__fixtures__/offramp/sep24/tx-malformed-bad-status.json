@@ -1,0 +1,6 @@
+{
+  "transaction": {
+    "id": "tx_fixture_bad_01",
+    "status": 12345
+  }
+}

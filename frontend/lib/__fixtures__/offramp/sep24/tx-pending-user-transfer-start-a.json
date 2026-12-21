@@ -1,0 +1,17 @@
+{
+  "transaction": {
+    "id": "tx_fixture_puts_01",
+    "kind": "withdrawal",
+    "status": "pending_user_transfer_start",
+    "status_eta": 300,
+    "amount_in": "250.00",
+    "asset_code": "USDC",
+    "asset_issuer": "GISSUEREXAMPLEUSDC00000000000000000000000000000000000002",
+    "withdraw_anchor_account": "GANCHORCUSTODYEXAMPLE00000000000000000000000000000000004",
+    "withdraw_memo": "offramp-fixture-01",
+    "withdraw_memo_type": "text",
+    "started_at": "2026-01-15T10:00:00Z",
+    "more_info_url": "https://anchor.example.test/sep24/tx?id=tx_fixture_puts_01&locale=en&ref=stream-7&trace=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "extra_anchor_field": "ignored"
+  }
+}

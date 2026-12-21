@@ -1,0 +1,11 @@
+{
+  "transaction": {
+    "id": "tx_fixture_comp_02",
+    "kind": "withdrawal",
+    "status": "completed",
+    "amount_in": "1000",
+    "amount_out": "998.50",
+    "completed_at": "2026-01-16T08:15:00Z",
+    "anchor_internal_batch": "batch_42"
+  }
+}
