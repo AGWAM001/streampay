@@ -19,6 +19,10 @@ on:
   push:
     branches: [main]
   pull_request:
+    # labeled/unlabeled included so applying the deps:acknowledged label
+    # (issue #895) re-runs the dependency diff gate in supply-chain instead
+    # of waiting for the next push.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -88,6 +92,12 @@ jobs:
       # so the very next interface addition must be #441's split, mechanically.
       # Recorded in full in docs/WASM_SIZE.md ("Gate decision — #620").
       WASM_SIZE_BUDGET_KB: 127
+      # Size budget (KB) for the stream-admin contract. 120 KB = 122,880 B,
+      # matching scripts/check_wasm_size.sh (ADMIN_WASM_SIZE_BUDGET_KB)
+      # with 4,389 B headroom over the 118,491 B current measurement,
+      # 8 KiB under Soroban's 131,072 B protocol limit. See docs/WASM_SIZE.md
+      # ("Admin size gate — issue #833") before changing this number.
+      STREAM_ADMIN_WASM_SIZE_BUDGET_KB: 120
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
@@ -320,6 +330,18 @@ jobs:
 
       # Published per PR so reviewers can diff builds; releases keep the
       # SHA-256 digest flow in release.yml.
+      # The admin half of the split (#441) is deployed alongside core and must
+      # fit its own budget. Build it before the shared script gate measures
+      # both contracts and prints one size/budget/headroom table.
+      - name: Stream-admin Wasm build (stellar contract build)
+        working-directory: contracts/stream-admin
+        run: stellar contract build
+
+      - name: Stream-admin Wasm size budget check
+        run: |
+          node --test scripts/wasm-size-gate.test.mjs
+          node scripts/wasm-size-gate.mjs
+
       - name: Upload contract Wasm artifact
         uses: actions/upload-artifact@v7
         with:
@@ -1613,6 +1635,49 @@ jobs:
       # the generated SBOM artifact keeps its original SHA-bound name.
       # ------------------------------------------------------------------
 
+      # Dependency diff summary + gate (issue #895). The script compares
+      # the lockfiles at the merge-base against the head and classifies
+      # added/removed/upgraded/downgraded packages per ecosystem. It runs
+      # on every PR because it is a few hundred milliseconds of stdlib
+      # Python: no lockfile change means no comment and a passing step,
+      # and a stale comment from an earlier push gets cleared. High-risk
+      # changes fail here until a maintainer applies the acknowledgement
+      # label from security/sbom-diff-rules.json. The sticky comment is
+      # posted by sbom-diff-comment.yml from the artifact below, since
+      # this workflow token is read-only; the job summary carries the
+      # same text for fork PRs. The head is the PR head SHA, not HEAD:
+      # HEAD is the merge commit, whose lockfiles already carry bumps
+      # that landed on main after the branch point.
+      - name: Dependency diff self-tests
+        if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.paths.outputs.deps == 'true' }}
+        run: |
+          python3 tests/sbom_diff_test.py
+          node --test .github/scripts/sbom_diff_comment.test.js
+
+      - name: Dependency and SBOM diff gate
+        id: depsdiff
+        if: ${{ always() && !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          python3 scripts/sbom_diff.py \
+            --git-base "$PR_BASE_SHA" \
+            --git-head "$PR_HEAD_SHA" \
+            --labels "$PR_LABELS" \
+            --markdown-out sbom-diff/sbom_diff.md \
+            --json-out sbom-diff/sbom_diff.json \
+            --summary-out "$GITHUB_STEP_SUMMARY" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Upload dependency diff
+        if: ${{ always() && !cancelled() && github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: sbom-diff-results
+          path: sbom-diff/
+          if-no-files-found: warn
       - name: Restore tracked files before sbom-vex:gate
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.paths.outputs.sbom == 'true' }}
         run: git restore --source=HEAD --worktree --staged .
