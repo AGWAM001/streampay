@@ -176,6 +176,107 @@
         }
       }
     },
+    "/api/streams/search": {
+      "get": {
+        "operationId": "searchStreams",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {
+            "LegacyBearer": []
+          }
+        ],
+        "x-required-scope": "streams:read",
+        "summary": "Search indexed streams with composable filters",
+        "description": "At least one filter is required. `asset` matches the stored token ID. Pages are ordered lexicographically by stream ID and use a keyset cursor; IDs inserted after the cursor may appear on later pages, while earlier IDs do not. Results reflect the current projection, so status changes can add or remove a stream from later pages.",
+        "tags": [
+          "Streams"
+        ],
+        "parameters": [
+          {
+            "name": "sender",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[GCB][A-Z2-7]{55}$"
+            }
+          },
+          {
+            "name": "recipient",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[GCB][A-Z2-7]{55}$"
+            }
+          },
+          {
+            "name": "asset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["active", "cancelled", "paused"]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of matching streams. Empty results have a null nextCursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
     "/streams": {
       "get": {
         "operationId": "listStreamsByRecipient",
@@ -3457,6 +3558,32 @@
             "items": {
               "$ref": "#/components/schemas/Stream"
             }
+          }
+        }
+      },
+      "StreamSearchResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "count",
+          "streams",
+          "nextCursor"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "streams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Stream"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

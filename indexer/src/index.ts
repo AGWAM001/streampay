@@ -494,6 +494,89 @@ export function createApp(
     });
   });
 
+  // GET /api/streams/search?sender=&recipient=&asset=&status=&cursor=&limit=
+  app.get("/api/streams/search", (req, res) => {
+    const queryValue = (name: string): string | undefined => {
+      const value = req.query[name];
+      return typeof value === "string" ? value : undefined;
+    };
+    const filters: { sender?: string; recipient?: string; asset?: string; status?: string } = {};
+    for (const field of ["sender", "recipient"] as const) {
+      const value = req.query[field];
+      if (value !== undefined) {
+        if (typeof value !== "string" || !/^[GCB][A-Z2-7]{55}$/.test(value)) {
+          return res.status(400).json({ error: `invalid ${field} Stellar address` });
+        }
+        filters[field] = value;
+      }
+    }
+
+    const asset = req.query.asset;
+    if (asset !== undefined) {
+      if (typeof asset !== "string" || !asset.trim() || asset.length > 128) {
+        return res.status(400).json({ error: "asset must be a non-empty identifier of at most 128 characters" });
+      }
+      filters.asset = asset;
+    }
+
+    const status = req.query.status;
+    if (status !== undefined) {
+      if (typeof status !== "string" || !["active", "cancelled", "paused"].includes(status)) {
+        return res.status(400).json({ error: "status must be one of: active, cancelled, paused" });
+      }
+      filters.status = status;
+    }
+    if (Object.keys(filters).length === 0) {
+      return res.status(400).json({ error: "at least one of sender, recipient, asset, or status is required" });
+    }
+
+    const rawLimit = queryValue("limit");
+    let limit = 25;
+    if (rawLimit !== undefined) {
+      if (!/^[1-9]\d*$/.test(rawLimit) || !Number.isSafeInteger(Number(rawLimit))) {
+        return res.status(400).json({ error: "limit must be a positive integer" });
+      }
+      limit = Number(rawLimit);
+      if (limit > 100) {
+        return res.status(400).json({ error: "limit must not exceed 100" });
+      }
+    } else if (req.query.limit !== undefined) {
+      return res.status(400).json({ error: "limit must be specified once as a positive integer" });
+    }
+
+    const rawCursor = queryValue("cursor");
+    if (req.query.cursor !== undefined && rawCursor === undefined) {
+      return res.status(400).json({ error: "cursor must be specified once" });
+    }
+    let cursor: string | undefined;
+    if (rawCursor !== undefined) {
+      try {
+        const decoded = Buffer.from(rawCursor, "base64url").toString("utf8");
+        const parsed = JSON.parse(decoded) as { id?: unknown };
+        if (
+          !rawCursor ||
+          Buffer.from(decoded, "utf8").toString("base64url") !== rawCursor ||
+          typeof parsed.id !== "string" ||
+          !/^\d+$/.test(parsed.id)
+        ) {
+          throw new Error("invalid cursor");
+        }
+        cursor = parsed.id;
+      } catch {
+        return res.status(400).json({ error: "cursor is invalid" });
+      }
+    }
+
+    const page = store.searchStreams(filters, cursor, limit);
+    return res.json({
+      count: page.streams.length,
+      streams: page.streams,
+      nextCursor: page.nextCursor === null
+        ? null
+        : Buffer.from(JSON.stringify({ id: page.nextCursor }), "utf8").toString("base64url"),
+    });
+  });
+
   // GET /events/stream (SSE push endpoint)
   app.get("/events/stream", (req, res) => {
     const address = req.query.address as string | undefined;

@@ -108,6 +108,7 @@ test("route scope map is fail-closed with an explicit public allow-list", () => 
   assert.equal(requiredScope("GET", "/health"), null);
   assert.equal(requiredScope("GET", "/graphql/schema"), null);
   assert.equal(requiredScope("GET", "/streams"), "streams:read");
+  assert.equal(requiredScope("GET", "/api/streams/search"), "streams:read");
   assert.equal(requiredScope("POST", "/graphql"), "streams:read");
   assert.equal(requiredScope("GET", "/api/analytics/views"), "analytics:read");
   assert.equal(requiredScope("GET", "/api/webhooks/endpoints"), "webhooks:admin");

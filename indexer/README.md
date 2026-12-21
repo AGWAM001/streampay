@@ -278,6 +278,29 @@ Returns streams where the address is sender or recipient:
 }
 ```
 
+### Faceted Stream Search
+`GET /api/streams/search?sender=&recipient=&asset=&status=&cursor=&limit=`
+
+Compose any of `sender`, `recipient`, `asset` (the stored token contract ID),
+and `status` (`active`, `cancelled`, or `paused`). At least one filter is
+required to prevent an unbounded full scan. Addresses use the same uppercase
+Stellar address format as the existing address routes. `limit` defaults to 25
+and must be between 1 and 100. `cursor` is opaque; pass the returned
+`nextCursor` unchanged to fetch the next page.
+
+Results contain the usual stream projection and are ordered by stream ID
+lexicographically. Pagination uses a keyset on the unique stream ID, not an
+offset: inserts with an ID after the cursor can appear on later pages, while
+inserts at or before it are not returned by that walk. Because filters reflect
+the current projection, a stream whose status changes may stop matching (or
+start matching only if its ID is still ahead of the cursor). An empty page is
+`{ "count": 0, "streams": [], "nextCursor": null }`.
+
+The indexes in `db/schema.sql` cover sender/status, recipient/status,
+asset/status, and status-only searches. `StreamStore` creates the same indexes
+when opening its database, so existing databases are migrated automatically
+without a manual migration.
+
 ---
 
 ### gRPC Streaming Transport (issue #579)

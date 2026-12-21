@@ -124,6 +124,7 @@ export function requiredScope(method: string, rawPath: string): ApiKeyScope | nu
   // unauthenticated caller may (previously fell through to operator:admin
   // under enforcement and to no auth at all without it).
   if (path === "/api/integrations" || path.startsWith("/api/integrations/")) return "streams:read";
+  if (path === "/api/streams/search") return "streams:read";
   // Payslips (#783): the wallet signature is the identity gate; when key
   // enforcement is on, a streams:read key is the transport gate on top.
   if (path === "/api/payslips") return "streams:read";

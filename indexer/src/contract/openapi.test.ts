@@ -671,6 +671,18 @@ describe("indexer read-API routes conform to openapi.json", () => {
     assert.deepEqual(empty.json, []);
   });
 
+  it("GET /api/streams/search", async () => {
+    const response = await request(
+      baseUrl,
+      `/api/streams/search?recipient=${encodeURIComponent(stream.recipient!)}&limit=2`,
+    );
+    assert.equal(response.status, 200);
+    assertResponse("searchStreams", response.status, response.json);
+    assert.equal(response.json.count, response.json.streams.length);
+    assert.equal(response.json.streams[0].streamId, stream.streamId);
+    assert.equal(response.json.nextCursor, null);
+  });
+
   it("GET /streams/:id", async () => {
     const response = await request(baseUrl, "/streams/1");
     assert.equal(response.status, 200);

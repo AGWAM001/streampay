@@ -41,6 +41,18 @@ export interface StreamStoreOptions {
   retention?: Partial<RetentionConfig>;
 }
 
+export interface StreamSearchFilters {
+  sender?: string;
+  recipient?: string;
+  asset?: string;
+  status?: string;
+}
+
+export interface StreamSearchPage {
+  streams: Stream[];
+  nextCursor: string | null;
+}
+
 export class StreamStore extends EventEmitter {
   readonly db: Database.Database;
   readonly webhooks: WebhookStore;
@@ -75,6 +87,10 @@ export class StreamStore extends EventEmitter {
       );
       CREATE INDEX IF NOT EXISTS streams_sender ON streams(sender, stream_id);
       CREATE INDEX IF NOT EXISTS streams_recipient ON streams(recipient, stream_id);
+      CREATE INDEX IF NOT EXISTS idx_streams_sender_status_id ON streams(sender, status, stream_id);
+      CREATE INDEX IF NOT EXISTS idx_streams_recipient_status_id ON streams(recipient, status, stream_id);
+      CREATE INDEX IF NOT EXISTS idx_streams_token_status_id ON streams(token, status, stream_id);
+      CREATE INDEX IF NOT EXISTS idx_streams_status_id ON streams(status, stream_id);
       CREATE TABLE IF NOT EXISTS events (
         id TEXT PRIMARY KEY, stream_id TEXT, name TEXT NOT NULL,
         ledger INTEGER NOT NULL, ledger_closed_at TEXT NOT NULL,
@@ -592,6 +608,45 @@ export class StreamStore extends EventEmitter {
 
   listStreamsByRecipient(recipient: string): Stream[] {
     return (this.db.prepare("SELECT * FROM streams WHERE recipient = ? ORDER BY CAST(stream_id AS INTEGER) ASC").all(recipient) as Record<string, unknown>[]).map((row) => this.toStream(row));
+  }
+
+  searchStreams(
+    filters: StreamSearchFilters,
+    cursor: string | undefined,
+    limit: number,
+  ): StreamSearchPage {
+    const conditions: string[] = [];
+    const values: string[] = [];
+    if (filters.sender !== undefined) {
+      conditions.push("sender = ?");
+      values.push(filters.sender);
+    }
+    if (filters.recipient !== undefined) {
+      conditions.push("recipient = ?");
+      values.push(filters.recipient);
+    }
+    if (filters.asset !== undefined) {
+      conditions.push("token = ?");
+      values.push(filters.asset);
+    }
+    if (filters.status !== undefined) {
+      conditions.push("status = ?");
+      values.push(filters.status);
+    }
+    if (cursor !== undefined) {
+      conditions.push("stream_id > ?");
+      values.push(cursor);
+    }
+
+    const rows = this.db
+      .prepare(`SELECT * FROM streams WHERE ${conditions.join(" AND ")} ORDER BY stream_id ASC LIMIT ?`)
+      .all(...values, limit + 1) as Record<string, unknown>[];
+    const hasMore = rows.length > limit;
+    const streams = rows.slice(0, limit).map((row) => this.toStream(row));
+    return {
+      streams,
+      nextCursor: hasMore ? streams[streams.length - 1]!.streamId : null,
+    };
   }
 
   getStreamHistory(streamId: string): Array<{ id: string; stream_id: string; event_type: string; ledger: number; ledger_closed_at: string; tx_hash?: string | null; trace_id?: string | null; span_id?: string | null; payload: unknown }> {

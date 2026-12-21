@@ -21,6 +21,10 @@ CREATE TABLE IF NOT EXISTS streams (
 
 CREATE INDEX IF NOT EXISTS idx_streams_recipient ON streams(recipient);
 CREATE INDEX IF NOT EXISTS idx_streams_sender ON streams(sender);
+CREATE INDEX IF NOT EXISTS idx_streams_sender_status_id ON streams(sender, status, id);
+CREATE INDEX IF NOT EXISTS idx_streams_recipient_status_id ON streams(recipient, status, id);
+CREATE INDEX IF NOT EXISTS idx_streams_token_status_id ON streams(token, status, id);
+CREATE INDEX IF NOT EXISTS idx_streams_status_id ON streams(status, id);
 
 -- events table: append-only log of every processed event
 CREATE TABLE IF NOT EXISTS events (
