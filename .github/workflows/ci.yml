@@ -1583,7 +1583,19 @@ jobs:
       # a new story is produced without Docker.
       - name: Render candidate baselines
         if: failure() && steps.visual.outcome == 'failure'
-        run: npx playwright test stories.visual.ts --update-snapshots=changed
+        run: |
+          # The visual-regression step can leave its vite preview
+          # server running (spawned through npx), and the vite
+          # command-lock then refuses a second preview for this
+          # project -- which silently left the uploaded candidate
+          # baselines identical to the committed ones. Stop any
+          # leftover preview server before re-rendering.
+          pkill -f 'vite.*preview' || true
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+            curl -sf http://127.0.0.1:6007/index.json >/dev/null || break
+            sleep 0.5
+          done
+          npx playwright test stories.visual.ts --update-snapshots=changed
 
       - name: Upload candidate baselines
         if: failure() && steps.visual.outcome == 'failure'
