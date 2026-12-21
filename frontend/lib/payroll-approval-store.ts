@@ -50,6 +50,13 @@ import {
   type PayrollRun,
   type RecordDecisionInput,
 } from "./payroll-approvals";
+import type {
+  ClonedPayrollDraft,
+  FlaggedCloneEntry,
+  PayrollCadence,
+  PayrollPeriod,
+  PayrollRunLineage,
+} from "./payroll";
 
 export interface StoredPayrollRun {
   run: PayrollRun;
@@ -165,6 +172,18 @@ function deserializeRun(raw: Record<string, unknown>): PayrollRun {
       ? { cancelable: Boolean(raw.cancelable) }
       : {}),
     ...(raw.note !== undefined ? { note: String(raw.note) } : {}),
+    ...(raw.cadence !== undefined
+      ? { cadence: raw.cadence as PayrollCadence }
+      : {}),
+    ...(raw.period !== undefined
+      ? { period: raw.period as PayrollPeriod }
+      : {}),
+    ...(raw.clonedFrom !== undefined
+      ? { clonedFrom: raw.clonedFrom as PayrollRunLineage }
+      : {}),
+    ...(Array.isArray(raw.flaggedEntries)
+      ? { flaggedEntries: raw.flaggedEntries as FlaggedCloneEntry[] }
+      : {}),
   };
 }
 
@@ -565,5 +584,20 @@ export function markPayrollRunExecuted(
           }
         : view,
     ),
+  };
+}
+
+/**
+ * Persists a cloned draft run into state as a brand-new, independent draft.
+ * Never mutates the source run and never reuses an existing run entry, so
+ * cloning the same source run twice creates two independent drafts.
+ */
+export function saveClonedPayrollDraft(
+  state: PayrollApprovalState,
+  draft: ClonedPayrollDraft,
+): PayrollApprovalState {
+  return {
+    ...state,
+    runs: [draft.stored, ...state.runs],
   };
 }

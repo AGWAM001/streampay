@@ -37,6 +37,12 @@
  */
 
 import { Keypair, StrKey, hash } from "@stellar/stellar-sdk";
+import type {
+  FlaggedCloneEntry,
+  PayrollCadence,
+  PayrollPeriod,
+  PayrollRunLineage,
+} from "./payroll";
 
 /** Domain separator for run hashes and attestation payloads. */
 export const PAYROLL_APPROVAL_DOMAIN = "StreamPayPayrollApproval:v1";
@@ -98,6 +104,14 @@ export interface PayrollRun {
    */
   cancelable?: boolean;
   note?: string;
+  /** Optional recurring cadence for period roll-forward when cloning. */
+  cadence?: PayrollCadence;
+  /** Optional calendar period covered by this run. */
+  period?: PayrollPeriod;
+  /** Audit lineage when this draft was cloned from an earlier run. */
+  clonedFrom?: PayrollRunLineage;
+  /** Entries carried from a cloned run that were flagged for operator review. */
+  flaggedEntries?: FlaggedCloneEntry[];
 }
 
 /** Time-boxed authority for `to` to approve on behalf of approver `from`. */
@@ -281,6 +295,12 @@ export function canonicalRunPayload(run: PayrollRun): Record<string, unknown> {
     revision: run.revision,
     ...(run.instanceId !== undefined ? { instanceId: run.instanceId } : {}),
     ...(run.cancelable !== undefined ? { cancelable: run.cancelable } : {}),
+    ...(run.cadence !== undefined ? { cadence: run.cadence } : {}),
+    ...(run.period !== undefined ? { period: run.period } : {}),
+    ...(run.clonedFrom !== undefined ? { clonedFrom: run.clonedFrom } : {}),
+    ...(run.flaggedEntries !== undefined
+      ? { flaggedEntries: run.flaggedEntries }
+      : {}),
     maker: run.maker,
     asset: run.asset,
     lineItems: run.lineItems.map((item) => ({

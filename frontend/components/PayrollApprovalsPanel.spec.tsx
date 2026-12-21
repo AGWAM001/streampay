@@ -146,4 +146,44 @@ describe("PayrollApprovalsPanel", () => {
     expect(runId).toBe("run-2026-12");
     expect(JSON.parse(reportJson).run.totalAmount).toBe("900000000");
   });
+
+  it("opens clone preview with flagged entry count before save and displays lineage on cloned drafts", () => {
+    const onCloneRun = vi.fn();
+    render({
+      onCloneRun,
+      roster: [
+        {
+          id: "emp-ended",
+          payoutAddress: EMPLOYEE,
+          assetId: "native",
+          salaryPerPeriod: 900_000_000n,
+          periodSeconds: 2_592_000,
+          startDate: "2025-01-01",
+          endDate: "2026-01-01",
+          status: "ended",
+        },
+      ],
+    });
+
+    act(() => {
+      button("Clone run").click();
+    });
+    expect(container.textContent).toContain("1 flagged entry for review before save");
+
+    act(() => {
+      button("Save cloned draft").click();
+    });
+    expect(onCloneRun).toHaveBeenCalledOnce();
+    const draft = onCloneRun.mock.calls[0][0];
+    expect(draft.run.clonedFrom?.sourceRunId).toBe("run-2026-12");
+    expect(draft.flaggedEntries).toHaveLength(1);
+
+    // Render the saved cloned draft and verify lineage is visible
+    render({
+      runs: [draft.stored, { run, approvals: [], auditLog: [] }],
+      onCloneRun,
+    });
+    expect(container.textContent).toContain("Cloned from run-2026-12");
+    expect(container.textContent).toContain("1 flagged entry for review");
+  });
 });

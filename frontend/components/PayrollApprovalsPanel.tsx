@@ -16,6 +16,13 @@ import {
   type PayrollRun,
   type RecordDecisionInput,
 } from "@/lib/payroll-approvals";
+import {
+  clonePayrollRun,
+  inferCadenceFromDuration,
+  type ClonedPayrollDraft,
+  type PayrollCadence,
+} from "@/lib/payroll";
+import type { RosterEmployee } from "@/lib/payroll-roster";
 
 /**
  * Maker-checker approval panel for payroll runs (issue #780).
@@ -65,6 +72,10 @@ export interface PayrollApprovalsPanelProps {
     input: RecordDecisionInput,
   ) => Promise<string | null> | string | null;
   onExportReport?: (runId: string, reportJson: string) => void;
+  /** Called when the operator saves a cloned draft (off-chain only). */
+  onCloneRun?: (draft: ClonedPayrollDraft) => void;
+  /** Optional current roster used to flag removed/terminated entries on clone. */
+  roster?: RosterEmployee[];
 }
 
 function shortAddress(address: string): string {
@@ -83,10 +94,17 @@ export default function PayrollApprovalsPanel({
   signAttestation,
   onDecision,
   onExportReport,
+  onCloneRun,
+  roster,
 }: PayrollApprovalsPanelProps) {
   const [comments, setComments] = useState<Record<string, string>>({});
   const [busyRunId, setBusyRunId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [cloningRunId, setCloningRunId] = useState<string | null>(null);
+  const [cloneCadence, setCloneCadence] = useState<PayrollCadence>("monthly");
+  const [cloneStartDate, setCloneStartDate] = useState("");
+  const [cloneEndDate, setCloneEndDate] = useState("");
+  const [cloneError, setCloneError] = useState("");
 
   const evaluated = useMemo(
     () =>
@@ -180,6 +198,78 @@ export default function PayrollApprovalsPanel({
     URL.revokeObjectURL(url);
   }
 
+  function startClone(view: PayrollRunView) {
+    const defaultCadence =
+      view.run.cadence ??
+      inferCadenceFromDuration(view.run.lineItems[0]?.durationSeconds ?? 2_592_000n);
+    const initial = clonePayrollRun({
+      source: view,
+      cadence: defaultCadence,
+      now,
+      roster,
+    });
+    setCloningRunId(view.run.id);
+    setCloneCadence(defaultCadence);
+    setCloneStartDate(initial.rollForward.period.startDate);
+    setCloneEndDate(initial.rollForward.period.endDate);
+    setCloneError("");
+  }
+
+  function updateCloneCadence(view: PayrollRunView, nextCadence: PayrollCadence) {
+    setCloneCadence(nextCadence);
+    setCloneError("");
+    const preview = clonePayrollRun({
+      source: view,
+      cadence: nextCadence,
+      now,
+      roster,
+    });
+    setCloneStartDate(preview.rollForward.period.startDate);
+    setCloneEndDate(preview.rollForward.period.endDate);
+  }
+
+  function buildClonePreview(view: PayrollRunView): {
+    draft: ClonedPayrollDraft | null;
+    error: string;
+  } {
+    try {
+      const draft = clonePayrollRun({
+        source: view,
+        cadence: cloneCadence,
+        periodOverride:
+          cloneStartDate && cloneEndDate
+            ? {
+                startDate: cloneStartDate,
+                endDate: cloneEndDate,
+                ...(view.run.period?.timeZone
+                  ? { timeZone: view.run.period.timeZone }
+                  : {}),
+              }
+            : undefined,
+        now,
+        roster,
+      });
+      return { draft, error: "" };
+    } catch (cause) {
+      return {
+        draft: null,
+        error: cause instanceof Error ? cause.message : String(cause),
+      };
+    }
+  }
+
+  function confirmClone(view: PayrollRunView) {
+    if (!onCloneRun) return;
+    const { draft, error } = buildClonePreview(view);
+    if (!draft) {
+      setCloneError(error || "Invalid period dates.");
+      return;
+    }
+    onCloneRun(draft);
+    setCloningRunId(null);
+    setCloneError("");
+  }
+
   function renderRun(entry: (typeof evaluated)[number]) {
     const { view, evaluation, gate } = entry;
     const { run } = view;
@@ -225,7 +315,34 @@ export default function PayrollApprovalsPanel({
         <p className="muted" style={{ margin: "4px 0" }}>
           Prepared by {shortAddress(run.maker)} · run hash{" "}
           {evaluation.runHash.slice(0, 12)}…
+          {run.period
+            ? ` · period ${run.period.startDate} → ${run.period.endDate}`
+            : ""}
+          {run.cadence ? ` (${run.cadence})` : ""}
         </p>
+        {run.clonedFrom && (
+          <p className="muted" style={{ margin: "4px 0" }}>
+            {"Cloned from "}
+            <strong>{run.clonedFrom.sourceRunId}</strong>
+            {` (rev ${run.clonedFrom.sourceRevision})`}
+            {run.clonedFrom.usedFinalSourceValues
+              ? " · used final source values"
+              : ""}
+          </p>
+        )}
+        {run.flaggedEntries && run.flaggedEntries.length > 0 && (
+          <p
+            role="status"
+            style={{
+              margin: "4px 0",
+              color: "var(--foreground-danger-emphasis)",
+            }}
+          >
+            {`${run.flaggedEntries.length} flagged ${
+              run.flaggedEntries.length === 1 ? "entry" : "entries"
+            } for review (removed or terminated).`}
+          </p>
+        )}
         <p aria-live="polite" style={{ margin: "8px 0" }}>
           {view.executedAt !== undefined ? (
             <>
@@ -371,20 +488,157 @@ export default function PayrollApprovalsPanel({
             </ol>
           </details>
         )}
-        <button
-          type="button"
-          onClick={() => exportReport(view)}
-          style={{
-            marginTop: 8,
-            padding: "6px 12px",
-            borderRadius: 8,
-            border: "1px solid var(--line)",
-            background: "transparent",
-            color: "var(--accent)",
-          }}
-        >
-          Export run report (JSON)
-        </button>
+        <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            onClick={() => exportReport(view)}
+            style={{
+              padding: "6px 12px",
+              borderRadius: 8,
+              border: "1px solid var(--line)",
+              background: "transparent",
+              color: "var(--accent)",
+            }}
+          >
+            Export run report (JSON)
+          </button>
+          {onCloneRun && (
+            <button
+              type="button"
+              onClick={() =>
+                cloningRunId === run.id
+                  ? setCloningRunId(null)
+                  : startClone(view)
+              }
+              style={{
+                padding: "6px 12px",
+                borderRadius: 8,
+                border: "1px solid var(--line)",
+                background: "transparent",
+                color: "var(--accent)",
+              }}
+            >
+              {cloningRunId === run.id ? "Cancel clone" : "Clone run"}
+            </button>
+          )}
+        </div>
+
+        {onCloneRun && cloningRunId === run.id && (() => {
+          const { draft: previewDraft, error: previewError } =
+            buildClonePreview(view);
+          return (
+            <div
+              aria-label={`Clone preview for ${run.id}`}
+              style={{
+                marginTop: 12,
+                padding: 12,
+                border: "1px solid var(--line)",
+                borderRadius: 8,
+              }}
+            >
+              <h4 style={{ margin: "0 0 8px" }}>
+                {"Clone into new draft (off-chain only)"}
+              </h4>
+              <div className="row">
+                <div>
+                  <label htmlFor={`clone-cadence-${run.id}`}>{"Cadence"}</label>
+                  <select
+                    id={`clone-cadence-${run.id}`}
+                    value={cloneCadence}
+                    onChange={(event) =>
+                      updateCloneCadence(
+                        view,
+                        event.target.value as PayrollCadence,
+                      )
+                    }
+                  >
+                    <option value="weekly">{"Weekly"}</option>
+                    <option value="biweekly">{"Biweekly"}</option>
+                    <option value="monthly">{"Monthly"}</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor={`clone-start-${run.id}`}>{"Start date"}</label>
+                  <input
+                    id={`clone-start-${run.id}`}
+                    type="date"
+                    value={cloneStartDate}
+                    onChange={(event) => {
+                      setCloneStartDate(event.target.value);
+                      setCloneError("");
+                    }}
+                  />
+                </div>
+                <div>
+                  <label htmlFor={`clone-end-${run.id}`}>{"End date"}</label>
+                  <input
+                    id={`clone-end-${run.id}`}
+                    type="date"
+                    value={cloneEndDate}
+                    onChange={(event) => {
+                      setCloneEndDate(event.target.value);
+                      setCloneError("");
+                    }}
+                  />
+                </div>
+              </div>
+              {previewDraft && previewDraft.flaggedEntries.length > 0 && (
+                <div
+                  role="status"
+                  style={{
+                    marginTop: 8,
+                    color: "var(--foreground-danger-emphasis)",
+                  }}
+                >
+                  <strong>
+                    {`${previewDraft.flaggedEntries.length} flagged ${
+                      previewDraft.flaggedEntries.length === 1
+                        ? "entry"
+                        : "entries"
+                    } for review before save:`}
+                  </strong>
+                  <ul style={{ margin: "4px 0 0", paddingLeft: 20 }}>
+                    {previewDraft.flaggedEntries.map((entry) => (
+                      <li key={`${entry.index}-${entry.recipient}`}>
+                        {entry.message}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {previewDraft && previewDraft.notices.length > 0 && (
+                <ul className="muted" style={{ margin: "8px 0", paddingLeft: 20 }}>
+                  {previewDraft.notices.map((notice, idx) => (
+                    <li key={idx}>{notice}</li>
+                  ))}
+                </ul>
+              )}
+              {(cloneError || previewError) && (
+                <p
+                  role="alert"
+                  style={{ color: "var(--foreground-danger-emphasis)" }}
+                >
+                  {cloneError || previewError}
+                </p>
+              )}
+              <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                <button
+                  type="button"
+                  disabled={!previewDraft}
+                  onClick={() => confirmClone(view)}
+                >
+                  {"Save cloned draft"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCloningRunId(null)}
+                >
+                  {"Cancel"}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </section>
     );
   }

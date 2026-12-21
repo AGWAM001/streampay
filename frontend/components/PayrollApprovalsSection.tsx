@@ -20,10 +20,13 @@ import {
   payrollReleaseGate,
   policyForMaker,
   requestPayrollApproval,
+  saveClonedPayrollDraft,
   savePayrollApprovalState,
   setPolicyForMaker,
   type PayrollApprovalState,
 } from "@/lib/payroll-approval-store";
+import type { ClonedPayrollDraft } from "@/lib/payroll";
+import { loadRoster, type RosterEmployee } from "@/lib/payroll-roster";
 import PayrollApprovalsPanel from "@/components/PayrollApprovalsPanel";
 import { classifySenderMultisig, encodePayrollMultisigProposals } from "@/lib/payroll-multisig";
 import { useT } from "@/lib/i18n/provider";
@@ -93,6 +96,7 @@ export default function PayrollApprovalsSection({
   const [requiredText, setRequiredText] = useState("1");
   const [thresholdText, setThresholdText] = useState("0");
   const [ttlDaysText, setTtlDaysText] = useState("7");
+  const [roster, setRoster] = useState<RosterEmployee[]>([]);
   const baseId = useId();
   const t = useT();
 
@@ -102,6 +106,11 @@ export default function PayrollApprovalsSection({
     const timer = window.setTimeout(() => {
       const loaded = loadPayrollApprovalState();
       setState(loaded);
+      try {
+        setRoster(loadRoster(window.localStorage, makerAddress));
+      } catch {
+        setRoster([]);
+      }
       // Pre-fill from this maker's policy, or from a legacy unscoped
       // policy (which gates nobody until re-saved under this maker).
       const existing = policyForMaker(loaded, makerAddress) ?? loaded.unscopedPolicy;
@@ -195,6 +204,17 @@ export default function PayrollApprovalsSection({
     if (result.error) return result.error;
     persist(result.state);
     return null;
+  }
+
+  function onCloneRun(draft: ClonedPayrollDraft) {
+    persist(saveClonedPayrollDraft(state, draft));
+    const flaggedNote =
+      draft.flaggedEntries.length > 0
+        ? ` ${draft.flaggedEntries.length} flagged for review.`
+        : "";
+    setMessage(
+      `Cloned run ${draft.run.clonedFrom?.sourceRunId ?? ""} into new draft ${draft.run.id} (${draft.rollForward.period.startDate} → ${draft.rollForward.period.endDate}).${flaggedNote}`,
+    );
   }
 
   const gate =
@@ -312,6 +332,8 @@ export default function PayrollApprovalsSection({
             network={NETWORK_PASSPHRASE}
             signAttestation={signWithFreighter}
             onDecision={onDecision}
+            onCloneRun={onCloneRun}
+            roster={roster}
           />
         ))}
     </section>
