@@ -17,9 +17,16 @@ import {
   PaymentLinkData,
 } from "@/lib/payment-link";
 import type { StreamView } from "@/lib/stream-types";
+import { defaultDispatcher, dispatchPayrollFundingAlerts } from "@/lib/notifications";
+import type { FundingAlertNotification } from "@/lib/notifications/funding-alerts";
 
 export async function readStreamAction(streamId: string) {
   return readStream(streamId);
+}
+
+/** Sends deduped payroll funding shortfall alerts to opted-in operators (#857). */
+export async function notifyPayrollFundingAction(alerts: FundingAlertNotification[]) {
+  return dispatchPayrollFundingAlerts(defaultDispatcher, alerts);
 }
 
 export async function readAvailableAction(streamId: string) {

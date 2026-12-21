@@ -350,6 +350,12 @@ export default function PayrollPlanningPanel({
       )}
       {message && <p role="status">{message}</p>}
 
+      <PayrollFundingPanel
+        address={address}
+        roster={draftRun && pendingRoster ? pendingRoster : stored}
+        rosterVersion={rosterVersion}
+      />
+
       {forecast && (
         <div>
           <h3>{t("payrollPlanning.forecastTitle")}</h3>
