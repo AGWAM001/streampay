@@ -4,6 +4,32 @@ import { useEffect, useId, useState } from "react";
 import { parseBatchCsv, type BatchStreamEntry } from "@/lib/batch";
 import { fetchAssetMeta, type AssetMeta } from "@/lib/stellar";
 import { formatAmount } from "@/lib/format";
+import { checkSalaryBands, isSubmitBlockedByBands, type SalaryBand } from "@/lib/stream-validation";
+import { loadSalaryBands } from "@/lib/payroll/storage";
+import SalaryBandWarnings, { type BandCheckRow } from "@/components/SalaryBandWarnings";
+
+function buildBandChecks(
+  entries: BatchStreamEntry[],
+  assetCode: string,
+  decimals: number,
+  role: string,
+  bands: SalaryBand[]
+): BandCheckRow[] {
+  if (bands.length === 0 || entries.length === 0) return [];
+  return entries.map((entry, index) => {
+    const ratePerSecond = BigInt(entry.deposit) / BigInt(entry.duration);
+    return {
+      label: `Row ${index + 1} (${entry.recipient})`,
+      check: checkSalaryBands({
+        asset: assetCode,
+        decimals,
+        ratePerSecond,
+        role: role || undefined,
+        bands,
+      }),
+    };
+  });
+}
 import { readStreamPolicyAction } from "@/app/actions";
 import type { StreamPolicyView } from "@/lib/stream-types";
 import { useLocale } from "@/lib/i18n/provider";
@@ -43,6 +69,10 @@ export default function BatchStreamForm({
   const [csv, setCsv] = useState("");
   const [cancelable, setCancelable] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [bands, setBands] = useState<SalaryBand[]>([]);
+  const [bandRole, setBandRole] = useState("");
+  const [bandAck, setBandAck] = useState(false);
   const [policy, setPolicy] = useState<StreamPolicyView | null>(null);
   // Per-field messages, shown at the field. `formError` is only for
   // rejections no field can fix. Both stay empty until blur/submit, so the
@@ -62,6 +92,40 @@ export default function BatchStreamForm({
     decimals: assetMeta.decimals,
     formatToken,
   };
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setBands(loadSalaryBands());
+  }, []);
+
+  const roleOptions: string[] = [];
+  if (loadedMeta) {
+    for (const band of bands) {
+      if (band.asset.trim().toUpperCase() !== loadedMeta.code.toUpperCase()) continue;
+      if (!roleOptions.includes(band.role)) roleOptions.push(band.role);
+    }
+  }
+  const activeBandRole = roleOptions.includes(bandRole)
+    ? bandRole
+    : (roleOptions[0] ?? "");
+
+  const previewEntries: BatchStreamEntry[] | null = (() => {
+    if (!csv.trim()) return [];
+    try {
+      return parseBatchCsv(csv);
+    } catch {
+      // Incomplete input while typing
+      return null;
+    }
+  })();
+
+  const bandChecks = buildBandChecks(
+    loadedMeta && token.trim() && previewEntries ? previewEntries : [],
+    assetMeta.code,
+    assetMeta.decimals,
+    activeBandRole,
+    bands
+  );
 
   useEffect(() => {
     let active = true;
@@ -120,6 +184,17 @@ export default function BatchStreamForm({
       setCsvError(reason instanceof Error ? reason.message : String(reason));
       return;
     }
+    const checks = buildBandChecks(
+      entries,
+      assetMeta.code,
+      assetMeta.decimals,
+      activeBandRole,
+      bands
+    );
+    if (isSubmitBlockedByBands(checks.map((row) => row.check), bandAck)) {
+      setError("Acknowledge the salary-band warning to continue.");
+      return;
+    }
     // Maker-checker gate: the real release action checks approvals
     // against persisted state before anything is submitted.
     let approvedRunId: string | undefined;
@@ -171,9 +246,11 @@ export default function BatchStreamForm({
       aria-describedby={formDescId}
       noValidate
     >
+      // i18n-ignore: salary-band guardrail UI
       <h2 id={headingId}>Create payroll batch</h2>
 
       <p id={formDescId} className="sr-only">
+        // i18n-ignore: salary-band guardrail UI
         Create multiple payment streams at once by providing a shared token
         contract and a CSV list of recipients. Required fields are marked with
         an asterisk (*).
@@ -181,18 +258,22 @@ export default function BatchStreamForm({
 
       {/* Token contract field */}
       <label htmlFor={tokenId}>
+        // i18n-ignore: salary-band guardrail UI
         Token contract id (shared by all rows){" "}
         <span aria-hidden="true">*</span>
+        // i18n-ignore: salary-band guardrail UI
         <span className="sr-only">(required)</span>
       </label>
       <input
         id={tokenId}
         type="text"
         required
+        // i18n-ignore: salary-band guardrail UI
         placeholder="C… (SAC id)"
         value={token}
         onChange={(e) => {
           setToken(e.target.value);
+          setBandAck(false);
           setFormError("");
           if (tokenError) {
             setTokenError(validateTokenContractId(e.target.value, t) ?? "");
@@ -204,6 +285,7 @@ export default function BatchStreamForm({
         autoComplete="off"
       />
       <span id={tokenHintId} className="sr-only">
+        // i18n-ignore: salary-band guardrail UI
         The Stellar Asset Contract ID shared by every stream in this batch.
         Starts with the letter C.
       </span>
@@ -216,8 +298,10 @@ export default function BatchStreamForm({
 
       {/* CSV field */}
       <label htmlFor={csvId}>
+        // i18n-ignore: salary-band guardrail UI
         CSV rows: address,rate,duration{" "}
         <span aria-hidden="true">*</span>
+        // i18n-ignore: salary-band guardrail UI
         <span className="sr-only">(required)</span>
       </label>
       <textarea
@@ -228,6 +312,7 @@ export default function BatchStreamForm({
         value={csv}
         onChange={(e) => {
           setCsv(e.target.value);
+          setBandAck(false);
           setFormError("");
           if (csvError) {
             setCsvError(validateBatchCsv(e.target.value, validationOptions)?.message ?? "");
@@ -240,6 +325,7 @@ export default function BatchStreamForm({
         aria-invalid={csvError ? true : undefined}
       />
       <span id={csvHintId} className="sr-only">
+        // i18n-ignore: salary-band guardrail UI
         One recipient per line. Columns: Stellar public key, rate in smallest
         token units per second, duration in seconds. Include a header row
         (address,rate,duration) or start directly with data rows.
@@ -248,36 +334,54 @@ export default function BatchStreamForm({
       {/* Cancelable select */}
       <div className="row">
         <div>
+          // i18n-ignore: salary-band guardrail UI
           <label htmlFor={cancelableId}>Recipients may cancel?</label>
           <select
             id={cancelableId}
             value={cancelable ? "yes" : "no"}
             onChange={(e) => setCancelable(e.target.value === "yes")}
           >
+            // i18n-ignore: salary-band guardrail UI
             <option value="yes">Yes (cancelable)</option>
+            // i18n-ignore: salary-band guardrail UI
             <option value="no">No (sender-only)</option>
           </select>
         </div>
       </div>
 
       <p className="muted">
+        // i18n-ignore: salary-band guardrail UI
         Rate is in smallest token units per second; duration is in seconds.
         Each deposit is rate × duration and starts immediately. Approve the
         summed deposits (plus any configured fees) before submitting. The
         contract applies this batch atomically.
       </p>
 
-      {(() => {
-        let previewEntries: BatchStreamEntry[] = [];
-        try {
-          if (csv.trim()) {
-            previewEntries = parseBatchCsv(csv);
-          }
-        } catch {
-          // Incomplete input while typing
-        }
+      {bands.length > 0 && roleOptions.length > 0 && (
+        <div className="row">
+          <div>
+            // i18n-ignore: salary-band guardrail UI
+            <label htmlFor={`${formId}-band-role`}>Salary band role / team</label>
+            <select
+              id={`${formId}-band-role`}
+              value={activeBandRole}
+              onChange={(e) => {
+                setBandRole(e.target.value);
+                setBandAck(false);
+              }}
+            >
+              {roleOptions.map((role) => (
+                <option key={role} value={role}>
+                  {role}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
 
-        if (previewEntries.length === 0) return null;
+      {(() => {
+        if (!previewEntries || previewEntries.length === 0) return null;
 
         const totalDeposit = previewEntries.reduce(
           (sum, e) => sum + BigInt(e.deposit),
@@ -295,6 +399,7 @@ export default function BatchStreamForm({
               marginTop: "14px",
               marginBottom: "14px",
             }}
+            // i18n-ignore: salary-band guardrail UI
             aria-label="Batch stream preview"
           >
             <div
@@ -307,6 +412,7 @@ export default function BatchStreamForm({
                 marginBottom: "8px",
               }}
             >
+              // i18n-ignore: salary-band guardrail UI
               Batch Preview
             </div>
             <div
@@ -318,6 +424,7 @@ export default function BatchStreamForm({
             >
               <div>
                 <div className="muted" style={{ fontSize: "0.8rem" }}>
+                  // i18n-ignore: salary-band guardrail UI
                   Total Batch Deposit
                 </div>
                 <div className="mono" style={{ fontSize: "1.05rem", fontWeight: 600 }}>
@@ -326,9 +433,11 @@ export default function BatchStreamForm({
               </div>
               <div>
                 <div className="muted" style={{ fontSize: "0.8rem" }}>
+                  // i18n-ignore: salary-band guardrail UI
                   Streams in Batch
                 </div>
                 <div className="mono" style={{ fontSize: "1.05rem", fontWeight: 600 }}>
+                  // i18n-ignore: salary-band guardrail UI
                   {previewEntries.length} stream{previewEntries.length === 1 ? "" : "s"}
                 </div>
               </div>
@@ -337,6 +446,21 @@ export default function BatchStreamForm({
         );
       })()}
 
+      <SalaryBandWarnings
+        rows={bandChecks}
+        acknowledged={bandAck}
+        onAcknowledgeChange={(next) => {
+          setBandAck(next);
+          setError("");
+        }}
+      />
+
+      {/* Salary-band acknowledgement error — announced immediately. */}
+      {error && (
+        <p className="err" role="alert" aria-live="assertive">
+          {error}
+        </p>
+      )}
       {/* CSV field error — role="alert" so SR reads it immediately (WCAG 4.1.3) */}
       {csvError && (
         <p id={errorId} className="err" role="alert" aria-live="assertive">

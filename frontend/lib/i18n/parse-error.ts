@@ -8,7 +8,7 @@
  * a reason to the parser is a compile error until it has a message.
  */
 
-import { decimalSeparatorFor, groupingSeparatorFor, type ParseFailure } from "./amounts";
+import { decimalSeparatorFor, groupingSeparatorFor, type ParseFailure } from "./amounts.ts";
 import type { Formatter } from "./format";
 import type { Locale } from "./locales";
 
