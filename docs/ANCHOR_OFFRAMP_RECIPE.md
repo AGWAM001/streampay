@@ -1,4 +1,4 @@
-﻿# Fiat-Adjacent Off-Ramp Integration Recipe (SEP-24 / SEP-6)
+# Fiat-Adjacent Off-Ramp Integration Recipe (SEP-24 / SEP-6)
 
 > **Document Status**: Production Architecture Recipe & Prototyping Guide  
 > **Target Audience**: Integrators, Payroll Ops, Frontend Engineers building StreamPay payout flows.  
@@ -250,7 +250,7 @@ When pitching or deploying StreamPay as a payroll backbone, clear boundaries bet
 * **StreamPay Recommendation**: StreamPay clients should batch off-ramps (e.g., weekly or monthly payout triggers) or educate users on minimum viable off-ramp batches.
 
 ### 3. Settlement Delays
-* **Limitation**: While Soroban and Stellar achieve finality in 3ΓÇô5 seconds, traditional fiat clearing systems (ACH, SEPA, SWIFT) take hours to days and operate strictly during banking business days.
+* **Limitation**: While Soroban and Stellar achieve finality in 3–5 seconds, traditional fiat clearing systems (ACH, SEPA, SWIFT) take hours to days and operate strictly during banking business days.
 * **StreamPay Guarantee**: StreamPay's crypto leg achieves instant on-chain finality. Anchor status polling (`pending_anchor` -> `completed`) must inform the user that banking rails are asynchronous.
 
 ---
@@ -341,10 +341,10 @@ feature from off-ramping to fiat: see
 [Path-payment claim routing](PATH_PAYMENT_CLAIM_ROUTING.md). In short, a
 path payment swaps through the Stellar DEX into an asset the recipient
 chooses, in one user-signed atomic transaction with a recipient-set
-minimum-received / maximum-sent bound ΓÇö no anchor, no KYC, no custody, and
+minimum-received / maximum-sent bound — no anchor, no KYC, no custody, and
 failure leaves the funds in the source asset. An anchor off-ramp (this
 recipe) is the regulated fiat exit: SEP-10 authentication, SEP-24/SEP-6
-interactive KYC, and banking-rail settlement. The two compose ΓÇö a recipient
+interactive KYC, and banking-rail settlement. The two compose — a recipient
 may convert on the DEX first and then off-ramp the resulting asset, or
-off-ramp the streamed asset directly ΓÇö but neither substitutes for the
+off-ramp the streamed asset directly — but neither substitutes for the
 other, and neither modifies the StreamPay contracts.

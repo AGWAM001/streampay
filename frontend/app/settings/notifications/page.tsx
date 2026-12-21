@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import Link from "next/link";
 import SettingsNav from "@/components/SettingsNav";
@@ -97,6 +97,7 @@ export default function NotificationsSettingsPage() {
   const [reminderPrefs, setReminderPrefs] = useState<ReminderPreferences>({
     disableReminders: false,
   });
+  // Digest schedule (#875). The zone defaults to the browser's own; "UTC" is
   // only the server-render snapshot so hydration stays stable.
   const browserTimeZone = useSyncExternalStore(subscribeNoop, getBrowserTimeZone, getServerTimeZone);
   const timeZoneOptions = useSyncExternalStore(subscribeNoop, getTimeZoneOptions, getServerTimeZoneOptions);
@@ -212,7 +213,7 @@ export default function NotificationsSettingsPage() {
       }
       setAddress(addr);
       await checkWalletNetwork();
-      setStatusMsg(`Connected as ${addr.slice(0, 6)}ΓÇª${addr.slice(-6)}`);
+      setStatusMsg(`Connected as ${addr.slice(0, 6)}…${addr.slice(-6)}`);
       await loadSubscriptions(addr);
       await loadThresholdRules(addr);
     } catch (e) {
@@ -262,7 +263,7 @@ export default function NotificationsSettingsPage() {
   async function requestAndSignChallenge() {
     if (!address) return;
     setErrorMsg("");
-    setStatusMsg("Requesting verification challenge from serverΓÇª");
+    setStatusMsg("Requesting verification challenge from server…");
     setLoading(true);
 
     try {
@@ -281,7 +282,7 @@ export default function NotificationsSettingsPage() {
 
       const challenge = data.challenge.message;
       setChallengeText(challenge);
-      setStatusMsg("Signing challenge in Freighter extensionΓÇª");
+      setStatusMsg("Signing challenge in Freighter extension…");
 
       // 2. Sign with Freighter
       // @signing-scope purpose=notification-auth-challenge domain=server-challenge contract=none amount=none expiry=server-challenge replay=server-challenge
@@ -325,7 +326,7 @@ export default function NotificationsSettingsPage() {
         // Fallback to raw challenge/signature when verify endpoint is not mocked
       }
 
-      setStatusMsg("Γ£ô Address ownership verified with ed25519 signature!");
+      setStatusMsg("✓ Address ownership verified with ed25519 signature!");
       void loadAuditHistory(address, resolvedToken, challenge, sigStr, 1);
     } catch (e) {
       setErrorMsg(`Signature failed: ${String(e)}`);
@@ -346,7 +347,7 @@ export default function NotificationsSettingsPage() {
     }
 
     setErrorMsg("");
-    setStatusMsg("Registering notification subscriptionΓÇª");
+    setStatusMsg("Registering notification subscription…");
     setLoading(true);
 
     const config = {
@@ -393,7 +394,7 @@ export default function NotificationsSettingsPage() {
       } else {
         const nextToken = data.authToken ?? authToken;
         if (data.authToken) setAuthToken(data.authToken);
-        setStatusMsg("Γ£ô Subscription registered successfully!");
+        setStatusMsg("✓ Subscription registered successfully!");
         setWebhookUrl("");
         setWebhookSecret("");
         setEmailAddress("");
@@ -438,8 +439,8 @@ export default function NotificationsSettingsPage() {
       if (data.authToken) setAuthToken(data.authToken);
       setStatusMsg(
         patch.webhookSecret !== undefined
-          ? "Γ£ô Webhook HMAC secret rotated."
-          : "Γ£ô Subscription preferences updated."
+          ? "✓ Webhook HMAC secret rotated."
+          : "✓ Subscription preferences updated."
       );
       if (patch.webhookSecret !== undefined) {
         setRotatingSubId(null);
@@ -552,7 +553,7 @@ export default function NotificationsSettingsPage() {
     if (!address) return;
     const auth = await signFreshChallenge();
     if (!auth) return;
-    setStatusMsg("Dispatching test notificationΓÇª");
+    setStatusMsg("Dispatching test notification…");
     try {
       const res = await fetch("/api/notifications", {
         method: "POST",
@@ -561,7 +562,7 @@ export default function NotificationsSettingsPage() {
       });
       const data = await res.json();
       if (res.ok && data.result.successCount > 0) {
-        setStatusMsg("Γ£ô Test notification delivered successfully!");
+        setStatusMsg("✓ Test notification delivered successfully!");
       } else {
         setErrorMsg(`Test delivery failed. Result: ${JSON.stringify(data)}`);
       }
@@ -1181,7 +1182,7 @@ export default function NotificationsSettingsPage() {
               {thresholdRules.map((rule) => (
                 <li key={rule.id} style={{ margin: "12px 0" }}>
                   <span className="mono">{rule.asset}</span>
-                  {" ΓÇö "}{rule.threshold}{" "}{t("notifications.stroops")}
+                  {" — "}{rule.threshold}{" "}{t("notifications.stroops")}
                   {" ┬╖ "}{rule.armed ? t("notifications.thresholdArmed") : t("notifications.thresholdFired")}
                   <button
                     type="button"
@@ -1296,7 +1297,7 @@ export default function NotificationsSettingsPage() {
                     <ul style={{ margin: "6px 0 0 0", paddingLeft: 18, fontSize: 12 }}>
                       {entry.changes.map((c, idx) => (
                         <li key={`${entry.id}-${c.field}-${idx}`} className="mono">
-                          <strong>{c.field}</strong>: {JSON.stringify(c.before)} ΓåÆ {JSON.stringify(c.after)}
+                          <strong>{c.field}</strong>: {JSON.stringify(c.before)} → {JSON.stringify(c.after)}
                         </li>
                       ))}
                     </ul>

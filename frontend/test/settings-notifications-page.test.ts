@@ -1,4 +1,4 @@
-﻿import { describe, it, beforeEach, afterEach } from "node:test";
+import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -426,7 +426,7 @@ describe("NotificationsSettingsPage", () => {
       fireSubmit(form);
     });
 
-    assert.ok(container.textContent?.includes("Γ£ô Subscription registered successfully!"));
+    assert.ok(container.textContent?.includes("✓ Subscription registered successfully!"));
     assert.equal(subscribeBody?.address, TEST_ADDR);
     assert.equal(subscribeBody?.config?.webhook?.url, "https://api.acme.corp/streampay-hook");
     assert.equal(urlInput.value, "");
