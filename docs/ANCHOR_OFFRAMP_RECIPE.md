@@ -1,8 +1,48 @@
-# Fiat-Adjacent Off-Ramp Integration Recipe (SEP-24 / SEP-6)
+﻿# Fiat-Adjacent Off-Ramp Integration Recipe (SEP-24 / SEP-6)
 
 > **Document Status**: Production Architecture Recipe & Prototyping Guide  
 > **Target Audience**: Integrators, Payroll Ops, Frontend Engineers building StreamPay payout flows.  
 > **Demo Reference Script**: [`scripts/anchor_offramp_demo.js`](../scripts/anchor_offramp_demo.js)
+
+---
+
+## Interactive Session Manager (`frontend/lib/offramp/interactive-session.ts`)
+
+The SEP-24 interactive page is opened in a named popup. The session manager
+tracks its lifecycle and settles exactly once via the first of three signals:
+
+| Signal | Resulting state |
+|---|---|
+| Valid `postMessage` from anchor origin | `completed` |
+| User closes popup (poll) | `abandoned` |
+| Configurable timeout (default 30 min) | `timed-out` |
+| Popup blocked by browser | `blocked` |
+
+**Origin check**: every `postMessage` is checked against the origin derived
+from the interactive URL. Messages from any other origin are silently ignored.
+This includes anchor subdomain redirects — if the anchor redirects the popup
+to a different subdomain before posting back, the origin check will fail and
+the session falls back to status polling. The UI should explain this to the
+user with copy such as: *"Your anchor's page moved during the session. Use
+'Check status' to see the latest update."*
+
+**Redirect fallback**: when the popup is blocked (common on mobile), the
+session settles as `blocked` and the caller should render a direct link to
+`interactiveUrl` for the user to open manually.
+
+**Reload recovery**: `isSessionResumable(transactionId)` returns `true` when
+a session was opened but not yet settled before the page reloaded. The cash-out
+UI should check this on mount and show a "Check status" state rather than a
+dead spinner.
+
+**Security notes**:
+- `noopener,noreferrer` is set on `window.open`. The anchor page cannot access
+  `window.opener`, but SEP-24 `postMessage` still works because the anchor
+  targets the opener *origin*, not the reference.
+- StreamPay never reads, stores, or logs any fields from the anchor page or the
+  `postMessage` payload. Completion always triggers a status re-fetch; the
+  payload is ignored.
+- No anchor-specific branches; no KYC or fiat data handling in this module.
 
 ---
 
@@ -210,7 +250,7 @@ When pitching or deploying StreamPay as a payroll backbone, clear boundaries bet
 * **StreamPay Recommendation**: StreamPay clients should batch off-ramps (e.g., weekly or monthly payout triggers) or educate users on minimum viable off-ramp batches.
 
 ### 3. Settlement Delays
-* **Limitation**: While Soroban and Stellar achieve finality in 3–5 seconds, traditional fiat clearing systems (ACH, SEPA, SWIFT) take hours to days and operate strictly during banking business days.
+* **Limitation**: While Soroban and Stellar achieve finality in 3ΓÇô5 seconds, traditional fiat clearing systems (ACH, SEPA, SWIFT) take hours to days and operate strictly during banking business days.
 * **StreamPay Guarantee**: StreamPay's crypto leg achieves instant on-chain finality. Anchor status polling (`pending_anchor` -> `completed`) must inform the user that banking rails are asynchronous.
 
 ---
@@ -301,10 +341,10 @@ feature from off-ramping to fiat: see
 [Path-payment claim routing](PATH_PAYMENT_CLAIM_ROUTING.md). In short, a
 path payment swaps through the Stellar DEX into an asset the recipient
 chooses, in one user-signed atomic transaction with a recipient-set
-minimum-received / maximum-sent bound — no anchor, no KYC, no custody, and
+minimum-received / maximum-sent bound ΓÇö no anchor, no KYC, no custody, and
 failure leaves the funds in the source asset. An anchor off-ramp (this
 recipe) is the regulated fiat exit: SEP-10 authentication, SEP-24/SEP-6
-interactive KYC, and banking-rail settlement. The two compose — a recipient
+interactive KYC, and banking-rail settlement. The two compose ΓÇö a recipient
 may convert on the DEX first and then off-ramp the resulting asset, or
-off-ramp the streamed asset directly — but neither substitutes for the
+off-ramp the streamed asset directly ΓÇö but neither substitutes for the
 other, and neither modifies the StreamPay contracts.
