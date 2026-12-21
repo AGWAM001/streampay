@@ -15,30 +15,46 @@ import { sanitizeAddress } from "../privacy.js";
 import { redactStream, redactEvent, redactWebhookEndpoint, type StreamHistoryRow } from "../redaction.js";
 import { getPersistedQuery, PERSISTED_QUERIES } from "./persisted.js";
 import { parseGraphQLQuery, resolveArgs, queryDepth, queryComplexity, type FieldNode } from "./parser.js";
+import {
+  CostEstimationError,
+  estimateQueryCost,
+  MAX_PAGE_SIZE,
+  type CostOptions,
+} from "./cost.js";
 
 export const MAX_DEPTH = 5;
 export const MAX_COMPLEXITY = 80;
-/** Default per-tenant budget: 600 complexity units per minute, refilled steadily. */
-export const DEFAULT_RATE_CAPACITY = 600;
-export const DEFAULT_RATE_REFILL_PER_SECOND = 10;
+/** Maximum weighted cost one query may have (#878). */
+export const MAX_QUERY_COST = 2500;
+/** Default per-tenant cost budget: 10,000 weighted units, refilled steadily. */
+export const DEFAULT_RATE_CAPACITY = 10_000;
+export const DEFAULT_RATE_REFILL_PER_SECOND = 200;
+/** Unknown or absent tenants share this conservative default bucket. */
+export const DEFAULT_TENANT = "default";
 
 export class GraphQLExecutionError extends Error {
   readonly status: number;
-  constructor(message: string, status = 400) {
+  /** Structured machine-readable extension (code, cost, limit, retryAfter…). */
+  readonly extensions?: Record<string, unknown>;
+  constructor(message: string, status = 400, extensions?: Record<string, unknown>) {
     super(message);
     this.status = status;
+    this.extensions = extensions;
   }
 }
 
-/** Token bucket, one bucket per tenant. */
+/** Token bucket, one bucket per tenant, charged in weighted cost units. */
 export class PerTenantRateLimiter {
   private readonly buckets = new Map<string, { tokens: number; updatedMs: number }>();
   constructor(
-    private readonly capacity: number = DEFAULT_RATE_CAPACITY,
-    private readonly refillPerSecond: number = DEFAULT_RATE_REFILL_PER_SECOND
+    readonly capacity: number = DEFAULT_RATE_CAPACITY,
+    readonly refillPerSecond: number = DEFAULT_RATE_REFILL_PER_SECOND
   ) {}
 
-  tryConsume(tenant: string, cost: number): { allowed: boolean; retryAfterSeconds: number } {
+  tryConsume(
+    tenant: string,
+    cost: number
+  ): { allowed: boolean; retryAfterSeconds: number; remaining: number } {
     const nowMs = Date.now();
     const bucket = this.buckets.get(tenant) ?? { tokens: this.capacity, updatedMs: nowMs };
     const refilled = Math.min(
@@ -48,10 +64,19 @@ export class PerTenantRateLimiter {
     if (refilled < cost) {
       this.buckets.set(tenant, { tokens: refilled, updatedMs: nowMs });
       const deficit = cost - refilled;
-      return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil(deficit / this.refillPerSecond)) };
+      const retryAfterSeconds =
+        this.refillPerSecond > 0
+          ? Math.max(1, Math.ceil(deficit / this.refillPerSecond))
+          : 60;
+      return {
+        allowed: false,
+        retryAfterSeconds,
+        remaining: refilled,
+      };
     }
-    this.buckets.set(tenant, { tokens: refilled - cost, updatedMs: nowMs });
-    return { allowed: true, retryAfterSeconds: 0 };
+    const remaining = refilled - cost;
+    this.buckets.set(tenant, { tokens: remaining, updatedMs: nowMs });
+    return { allowed: true, retryAfterSeconds: 0, remaining };
   }
 
   /** Test helper: how many tokens a tenant has right now (after refill). */
@@ -164,12 +189,18 @@ export interface ExecutorOptions {
   nowSeconds?: number;
   maxDepth?: number;
   maxComplexity?: number;
+  /** Maximum weighted cost allowed for a single query (#878). */
+  maxCost?: number;
+  /** Tunable weights/bounds for the cost estimator. */
+  costOptions?: CostOptions;
   rateLimiter?: PerTenantRateLimiter;
   tenant?: string;
 }
 
 export interface GraphQLExecutionResult {
   data: Record<string, unknown>;
+  /** Cost accounting for allowed queries (#878). */
+  extensions?: Record<string, unknown>;
 }
 
 interface Ctx {
@@ -494,31 +525,70 @@ export function executePersistedQuery(
   variables: Record<string, unknown> = {},
   options: ExecutorOptions
 ): GraphQLExecutionResult {
-  const queryText = getPersistedQuery(queryId);
-  if (!queryText) {
+  const definition = getPersistedQuery(queryId);
+  if (!definition) {
     throw new GraphQLExecutionError(`unknown persisted query: ${queryId}`, 400);
   }
-  const parsed = parseGraphQLQuery(queryText);
+  const parsed = parseGraphQLQuery(definition.query);
   const maxDepth = options.maxDepth ?? MAX_DEPTH;
   const maxComplexity = options.maxComplexity ?? MAX_COMPLEXITY;
   const depth = queryDepth(parsed.selections);
   if (depth > maxDepth) {
-    throw new GraphQLExecutionError(`query depth ${depth} exceeds limit ${maxDepth}`, 400);
+    throw new GraphQLExecutionError(`query depth ${depth} exceeds limit ${maxDepth}`, 400, {
+      code: "QUERY_DEPTH_EXCEEDED",
+      depth,
+      limit: maxDepth,
+    });
   }
   const complexity = queryComplexity(parsed.selections);
   if (complexity > maxComplexity) {
-    throw new GraphQLExecutionError(`query complexity ${complexity} exceeds limit ${maxComplexity}`, 400);
+    throw new GraphQLExecutionError(`query complexity ${complexity} exceeds limit ${maxComplexity}`, 400, {
+      code: "QUERY_COMPLEXITY_EXCEEDED",
+      complexity,
+      limit: maxComplexity,
+    });
   }
+
+  // Weighted cost is computed from the AST + variables before touching the store.
+  let cost: number;
+  try {
+    cost = estimateQueryCost(parsed.selections, variables, options.costOptions).cost;
+  } catch (err) {
+    if (err instanceof CostEstimationError) {
+      throw new GraphQLExecutionError(err.message, 400, { code: err.code });
+    }
+    throw err;
+  }
+  const maxCost = options.maxCost ?? MAX_QUERY_COST;
+  if (cost > maxCost) {
+    throw new GraphQLExecutionError(`query cost ${cost} exceeds limit ${maxCost}`, 400, {
+      code: "QUERY_COST_EXCEEDED",
+      cost,
+      limit: maxCost,
+    });
+  }
+
+  const tenant = options.tenant ?? DEFAULT_TENANT;
+  let remainingBudget: number | undefined;
   if (options.rateLimiter) {
-    const tenant = options.tenant ?? "default";
-    const result = options.rateLimiter.tryConsume(tenant, Math.max(1, complexity));
+    const result = options.rateLimiter.tryConsume(tenant, Math.max(1, cost));
     if (!result.allowed) {
       throw new GraphQLExecutionError(
         `rate budget exhausted for tenant ${tenant}; retry after ${result.retryAfterSeconds}s`,
-        429
+        429,
+        {
+          code: "RATE_BUDGET_EXHAUSTED",
+          cost,
+          limit: options.rateLimiter.capacity,
+          remaining: Math.floor(result.remaining),
+          retryAfterSeconds: result.retryAfterSeconds,
+          tenant,
+        }
       );
     }
+    remainingBudget = Math.floor(result.remaining);
   }
+
   const ctx: Ctx = {
     store: options.store,
     redactAddresses: options.redactAddresses ?? false,
@@ -528,20 +598,56 @@ export function executePersistedQuery(
   for (const field of parsed.selections) {
     data[field.alias ?? field.name] = resolveRootField(field, variables, ctx);
   }
-  return { data };
+  return {
+    data,
+    extensions: {
+      cost,
+      costLimit: maxCost,
+      complexity,
+      tenant,
+      ...(remainingBudget !== undefined ? { costBudgetRemaining: remainingBudget } : {}),
+    },
+  };
 }
 
-/** Validate every allowlisted query against the limits (used at boot and in tests). */
+/**
+ * Validate every allowlisted query against depth/complexity limits and its
+ * declared cost budget (used at boot and in CI tests). Computes worst-case cost
+ * by treating `first` at the schema maximum.
+ */
 export function validatePersistedQueries(
   maxDepth: number = MAX_DEPTH,
-  maxComplexity: number = MAX_COMPLEXITY
-): Array<{ queryId: string; depth: number; complexity: number }> {
-  return Object.entries(PERSISTED_QUERIES).map(([queryId, text]) => {
-    const parsed = parseGraphQLQuery(text);
+  maxComplexity: number = MAX_COMPLEXITY,
+  maxCost: number = MAX_QUERY_COST
+): Array<{ queryId: string; depth: number; complexity: number; cost: number; maxCost: number }> {
+  return Object.entries(PERSISTED_QUERIES).map(([queryId, definition]) => {
+    const parsed = parseGraphQLQuery(definition.query);
     const depth = queryDepth(parsed.selections);
     const complexity = queryComplexity(parsed.selections);
-    if (depth > maxDepth) throw new GraphQLExecutionError(`persisted query ${queryId} depth ${depth} exceeds limit ${maxDepth}`, 400);
-    if (complexity > maxComplexity) throw new GraphQLExecutionError(`persisted query ${queryId} complexity ${complexity} exceeds limit ${maxComplexity}`, 400);
-    return { queryId, depth, complexity };
+    if (depth > maxDepth) {
+      throw new GraphQLExecutionError(`persisted query ${queryId} depth ${depth} exceeds limit ${maxDepth}`, 400);
+    }
+    if (complexity > maxComplexity) {
+      throw new GraphQLExecutionError(`persisted query ${queryId} complexity ${complexity} exceeds limit ${maxComplexity}`, 400);
+    }
+    const cost = estimateQueryCost(parsed.selections, { first: MAX_PAGE_SIZE }).cost;
+    if (!Number.isInteger(definition.maxCost) || definition.maxCost < 1) {
+      throw new GraphQLExecutionError(`persisted query ${queryId} has no declared maxCost budget`, 400);
+    }
+    if (cost > definition.maxCost) {
+      throw new GraphQLExecutionError(
+        `persisted query ${queryId} computed cost ${cost} exceeds declared budget ${definition.maxCost}`,
+        400,
+        { code: "PERSISTED_QUERY_BUDGET_EXCEEDED", queryId, cost, limit: definition.maxCost }
+      );
+    }
+    if (cost > maxCost) {
+      throw new GraphQLExecutionError(
+        `persisted query ${queryId} cost ${cost} exceeds limit ${maxCost}`,
+        400,
+        { code: "QUERY_COST_EXCEEDED", queryId, cost, limit: maxCost }
+      );
+    }
+    return { queryId, depth, complexity, cost, maxCost: definition.maxCost };
   });
 }

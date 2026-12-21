@@ -10,15 +10,21 @@ import {
   STREAM_FIELD_MAP,
   streamTypeFields,
   PERSISTED_QUERY_IDS,
+  PERSISTED_QUERIES,
   parseGraphQLQuery,
   queryDepth,
   queryComplexity,
+  queryCost,
+  estimateQueryCost,
+  CostEstimationError,
+  MAX_COST_NODES,
   validatePersistedQueries,
   PerTenantRateLimiter,
   GraphQLExecutionError,
   executePersistedQuery,
   MAX_DEPTH,
   MAX_COMPLEXITY,
+  MAX_QUERY_COST,
 } from "./graphql/index.js";
 
 const SENDER_A = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -398,4 +404,168 @@ test("freshness gate: every Stream field in the SDL exists on the Stream project
       assert.ok(fields.includes(field), `SDL is missing Stream field ${field}`);
     }
   } finally { store.close(); }
+});
+
+test("cost estimator: aliases, nested lists, variables and bounded traversal (#878)", () => {
+  // Alias multiplication: each alias is charged separately.
+  const one = queryCost(parseGraphQLQuery(`{ stream(id: "1") { id } }`).selections);
+  const twoAliases = queryCost(
+    parseGraphQLQuery(`{ a: stream(id: "1") { id } b: stream(id: "1") { id } }`).selections
+  );
+  assert.equal(one, 3);
+  assert.equal(twoAliases, one * 2);
+
+  // Variable-driven first is honoured and clamped to the schema maximum (100).
+  const listQuery = parseGraphQLQuery(
+    `query Q($first: Int) { streamsByRecipient(recipient: "G", first: $first) { totalCount edges { node { id } } } }`
+  ).selections;
+  const costAt = (first: unknown) => queryCost(listQuery, { first });
+  assert.equal(costAt(2), 23);
+  assert.equal(costAt(10), 95);
+  assert.equal(costAt(100), 905);
+  assert.ok(costAt(100) > costAt(10));
+  assert.equal(costAt(10000), costAt(100), "first: 10000 clamps to schema max, no bypass");
+  assert.equal(costAt("10000"), costAt(100));
+  assert.equal(costAt(undefined), costAt(100), "an undefined variable is costed at the schema maximum");
+  const omittedFirst = parseGraphQLQuery(
+    `{ streamsByRecipient(recipient: "G") { totalCount edges { node { id } } } }`
+  ).selections;
+  assert.equal(
+    queryCost(omittedFirst),
+    costAt(100),
+    "a list field without first is costed at the resolver's maximum page size"
+  );
+
+  // Nested list fan-out multiplies through the parent list.
+  const shallow = parseGraphQLQuery(
+    `{ address(address: "G") { streams(first: 10) { edges { node { events(first: 1) { edges { node { id } } } } } } } }`
+  ).selections;
+  const deep = parseGraphQLQuery(
+    `{ address(address: "G") { streams(first: 10) { edges { node { events(first: 5) { edges { node { id } } } } } } } }`
+  ).selections;
+  assert.ok(queryCost(deep) > queryCost(shallow));
+  assert.equal(
+    queryCost(deep) - queryCost(shallow),
+    10 * (queryCost(parseGraphQLQuery(`{ events(first: 5) { edges { node { id } } } }`).selections) -
+      queryCost(parseGraphQLQuery(`{ events(first: 1) { edges { node { id } } } }`).selections)),
+    "nested difference is scaled by the parent first:10"
+  );
+
+  // The estimator itself is bounded: too many nodes or too much depth throws.
+  const manyFields = Array.from({ length: MAX_COST_NODES + 1 }, () => ({ name: "id", args: {} }));
+  assert.throws(() => estimateQueryCost(manyFields), (err: unknown) => err instanceof CostEstimationError);
+  const deepFields = Array.from({ length: 40 }).reduce<any>((inner, _v, i) => [{
+    name: `f${i}`,
+    args: {},
+    selections: inner,
+  }], [{ name: "leaf", args: {} }]);
+  assert.throws(() => estimateQueryCost(deepFields), (err: unknown) => err instanceof CostEstimationError);
+});
+
+test("persisted query registry declares a max cost budget per query and CI guard enforces it", () => {
+  const validated = validatePersistedQueries();
+  assert.equal(validated.length, PERSISTED_QUERY_IDS.length);
+  for (const v of validated) {
+    assert.ok(Number.isInteger(PERSISTED_QUERIES[v.queryId].maxCost), `${v.queryId} declares maxCost`);
+    assert.ok(v.cost <= v.maxCost, `${v.queryId} computed ${v.cost} <= declared ${v.maxCost}`);
+    assert.ok(v.cost <= MAX_QUERY_COST, `${v.queryId} computed ${v.cost} <= MAX_QUERY_COST`);
+  }
+  // Seeded failure: a registered query whose computed cost exceeds its declared
+  // budget makes the validation function (and therefore the CI test) fail.
+  PERSISTED_QUERIES.__BudgetProbe = { query: `{ stream(id: "1") { id } }`, maxCost: 1 };
+  try {
+    assert.throws(
+      () => validatePersistedQueries(),
+      (err: unknown) =>
+        err instanceof GraphQLExecutionError && /exceeds declared budget/.test(err.message)
+    );
+  } finally {
+    delete PERSISTED_QUERIES.__BudgetProbe;
+  }
+});
+
+test("over-cost query is rejected before touching the store, with cost and limit", async () => {
+  const poisonedStore = new Proxy({}, {
+    get() {
+      throw new Error("store must not be touched for a rejected query");
+    },
+  }) as unknown as StreamStore;
+  assert.throws(
+    () => executePersistedQuery("GetStream", { id: "1" }, { store: poisonedStore, maxCost: 5 }),
+    (err: unknown) => {
+      if (!(err instanceof GraphQLExecutionError)) return false;
+      assert.equal(err.status, 400);
+      assert.equal(err.extensions?.code, "QUERY_COST_EXCEEDED");
+      assert.equal(err.extensions?.cost, 19);
+      assert.equal(err.extensions?.limit, 5);
+      assert.match(err.message, /cost 19 exceeds limit 5/);
+      return true;
+    }
+  );
+
+  const store = seedStore();
+  try {
+    await withServer(store, {}, async (port) => {
+      const res = await gql(port, "GetStream", { id: "1" }, "tenant-ext");
+      assert.equal(res.status, 200);
+      assert.equal(res.data.extensions.cost, 19);
+      assert.equal(res.data.extensions.costLimit, MAX_QUERY_COST);
+      assert.equal(res.data.extensions.tenant, "tenant-ext");
+      assert.equal(typeof res.data.extensions.costBudgetRemaining, "number");
+    });
+  } finally { store.close(); }
+});
+
+test("per-tenant cost budget yields retry guidance, isolates tenants, and recovers after the window", async () => {
+  const store = seedStore();
+  const realNow = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  try {
+    // Capacity 20 allows one GetStream (cost 19); refill 10 units/s.
+    await withServer(store, { rateLimiter: new PerTenantRateLimiter(20, 10) }, async (port) => {
+      const first = await gql(port, "GetStream", { id: "1" }, "tenant-a");
+      assert.equal(first.status, 200);
+      assert.equal(first.data.extensions.cost, 19);
+
+      const second = await gql(port, "GetStream", { id: "1" }, "tenant-a");
+      assert.equal(second.status, 429);
+      assert.equal(second.data.errors[0].extensions.code, "RATE_BUDGET_EXHAUSTED");
+      assert.equal(second.data.errors[0].extensions.cost, 19);
+      assert.equal(second.data.errors[0].extensions.limit, 20);
+      assert.ok(second.data.errors[0].extensions.retryAfterSeconds >= 1);
+      assert.equal(typeof second.data.retryAfter, "number");
+      assert.match(second.data.errors[0].message, /rate budget exhausted/);
+
+      // Other tenants keep their own bucket.
+      const other = await gql(port, "GetStream", { id: "1" }, "tenant-b");
+      assert.equal(other.status, 200);
+
+      // Recovery after the window: +2s refills 20 units.
+      now += 2_000;
+      const recovered = await gql(port, "GetStream", { id: "1" }, "tenant-a");
+      assert.equal(recovered.status, 200);
+    });
+
+    // Absent tenant falls into the conservative default bucket.
+    await withServer(store, { rateLimiter: new PerTenantRateLimiter(20, 0) }, async (port) => {
+      const first = await request(port, "POST", "/graphql", {
+        queryId: "GetStream",
+        variables: { id: "1" },
+      });
+      assert.equal(first.status, 200);
+      assert.equal(first.data.extensions.tenant, "default");
+      const second = await request(port, "POST", "/graphql", {
+        queryId: "GetStream",
+        variables: { id: "1" },
+      });
+      assert.equal(second.status, 429);
+      assert.equal(second.data.extensions.tenant, "default");
+      const named = await gql(port, "GetStream", { id: "1" }, "tenant-c");
+      assert.equal(named.status, 200);
+    });
+  } finally {
+    Date.now = realNow;
+    store.close();
+  }
 });

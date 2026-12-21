@@ -361,21 +361,37 @@ Types: `Stream` (with `senderAddress`/`recipientAddress` relations, `events`,
 `frontend/lib/analytics.ts`), `WebhookSubscription`, and cursor connections
 (`edges { node cursor }`, `pageInfo { hasNextPage nextCursor }`).
 
-Limits: query depth ≤ 5, complexity ≤ 80 (checked at boot — an allowlisted
-query that exceeds them fails startup), per-tenant token-bucket rate budget
-(default 600 complexity units/minute; exhaustion returns `429` with
-`retryAfter`). Privacy redaction (#487) is shared with REST via
+Limits: query depth ≤ 5, complexity ≤ 80, and weighted query cost ≤ 2500
+(all checked at boot — an allowlisted query that exceeds a limit or its
+declared `maxCost` budget fails startup). Weighted cost is computed from the
+parsed AST + variables before any store access: scalar leaves cost 1, object
+fields 2, and list/relation fields 5 plus `children × first` (with `first`
+resolved from variables and clamped to 100; omitted `first` is costed at 100,
+aliases are each charged, and estimator node/depth bounds stop pathological
+ASTs). A query over the limit returns `400` with
+`errors[0].extensions = { code: "QUERY_COST_EXCEEDED", cost, limit }` and the
+same object in top-level `extensions`. Per-tenant cost budgets use a token
+bucket (default 10,000 cost units capacity, 200 units/second refill);
+exhaustion returns `429`, `Retry-After`, `retryAfter`, and
+`errors[0].extensions = { code: "RATE_BUDGET_EXHAUSTED", cost, limit,
+retryAfterSeconds, remaining, tenant }` while other tenants are unaffected.
+Requests without a tenant share the conservative `default` bucket. Allowed
+responses include `extensions: { cost, costLimit, complexity, tenant,
+costBudgetRemaining }` so consumers can see the actual charge. Privacy
+redaction (#487) is shared with REST via
 `src/redaction.ts`: set `GRAPHQL_REDACT_ADDRESSES=1` (or pass
 `redactAddresses: true` to `createApp`) and Stellar addresses are truncated
 to their 8-character prefix on the GraphQL path exactly as the helper does
 for REST rows; webhook URLs are masked and secrets are never exposed.
 
-To add a persisted query: add an entry to `PERSISTED_QUERIES` in
-`src/graphql/persisted.ts`, keep it inside the depth/complexity limits, and
-add a contract test in `src/graphql.test.ts` asserting it matches the REST
-response for the same fixture. The freshness-gate test asserts every
-`Stream` field in the SDL exists on the `Stream` projection, so schema
-drift fails CI.
+To add a persisted query: add an entry `{ query, maxCost }` to
+`PERSISTED_QUERIES` in `src/graphql/persisted.ts`, keep it inside the
+depth/complexity/cost limits, and add a contract test in `src/graphql.test.ts`
+asserting it matches the REST response for the same fixture. `validatePersistedQueries()`
+computes each query's worst-case cost (`first` at the maximum) and fails CI
+(and boot) when it exceeds the registered `maxCost`. The freshness-gate test
+asserts every `Stream` field in the SDL exists on the `Stream` projection, so
+schema drift fails CI.
 
 ```bash
 curl -X POST localhost:8787/graphql \

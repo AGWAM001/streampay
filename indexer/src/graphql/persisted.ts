@@ -1,19 +1,31 @@
 /**
- * Persisted-query allowlist (#576).
+ * Persisted-query allowlist with declared cost budgets (#576, #878).
  *
  * Only the queries in this map may run. The POST /graphql endpoint accepts
  * a `queryId` and variables — never ad-hoc query text — so the cost of
  * every runnable query is known up front, abusive ad-hoc queries cannot
  * reach the store, and the dashboard can only ask for the shapes below.
  *
- * To add a persisted query: add an entry here with a stable id and the
- * exact query text, keep it inside the depth/complexity limits (see
- * `executor.ts`: MAX_DEPTH / MAX_COMPLEXITY), and add a contract test in
- * `graphql.test.ts` asserting it matches the REST response for the same
- * fixture. Do not accept query text from clients.
+ * Every entry declares `maxCost`: the worst-case weighted cost computed by
+ * `cost.ts` (with `first` at the schema maximum). `validatePersistedQueries`
+ * runs at boot and in CI tests and fails when a query's computed cost exceeds
+ * its declared budget, so a query cannot grow unchecked.
+ *
+ * To add a persisted query: add an entry here with a stable id, the exact
+ * query text and a declared `maxCost`, keep it inside the depth/complexity/cost
+ * limits, and add a contract test in `graphql.test.ts` asserting it matches
+ * the REST response for the same fixture. Do not accept query text from clients.
  */
-export const PERSISTED_QUERIES: Record<string, string> = {
-  GetStream: `
+export interface PersistedQueryDefinition {
+  query: string;
+  /** Declared worst-case weighted cost budget for this query. */
+  maxCost: number;
+}
+
+export const PERSISTED_QUERIES: Record<string, PersistedQueryDefinition> = {
+  GetStream: {
+    maxCost: 25,
+    query: `
     query GetStream($id: ID!) {
       stream(id: $id) {
         id streamId sender recipient token deposit withdrawn
@@ -21,7 +33,10 @@ export const PERSISTED_QUERIES: Record<string, string> = {
         recipientAmount senderAmount refundTarget lastLedger updatedAt
       }
     }`,
-  GetStreamWithForecast: `
+  },
+  GetStreamWithForecast: {
+    maxCost: 30,
+    query: `
     query GetStreamWithForecast($id: ID!, $at: Int) {
       stream(id: $id) {
         id streamId sender recipient token deposit withdrawn status
@@ -31,7 +46,10 @@ export const PERSISTED_QUERIES: Record<string, string> = {
         }
       }
     }`,
-  GetStreamWithRelations: `
+  },
+  GetStreamWithRelations: {
+    maxCost: 250,
+    query: `
     query GetStreamWithRelations($id: ID!) {
       stream(id: $id) {
         id streamId status
@@ -40,28 +58,40 @@ export const PERSISTED_QUERIES: Record<string, string> = {
         events(first: 10) { totalCount pageInfo { hasNextPage nextCursor } edges { cursor node { id eventType ledger } } }
       }
     }`,
-  GetStreamHistory: `
+  },
+  GetStreamHistory: {
+    maxCost: 2050,
+    query: `
     query GetStreamHistory($streamId: ID!, $first: Int, $after: String) {
       streamHistory(streamId: $streamId, first: $first, after: $after) {
         totalCount pageInfo { hasNextPage nextCursor }
         edges { cursor node { id streamId eventType ledger ledgerClosedAt txHash payload } }
       }
     }`,
-  GetStreamEvents: `
+  },
+  GetStreamEvents: {
+    maxCost: 2200,
+    query: `
     query GetStreamEvents($streamId: ID!, $first: Int, $after: String) {
       streamEvents(streamId: $streamId, first: $first, after: $after) {
         totalCount pageInfo { hasNextPage nextCursor }
         edges { cursor node { id streamId eventType ledger seq payload } }
       }
     }`,
-  GetStreamsByRecipient: `
+  },
+  GetStreamsByRecipient: {
+    maxCost: 2150,
+    query: `
     query GetStreamsByRecipient($recipient: String!, $first: Int, $after: String) {
       streamsByRecipient(recipient: $recipient, first: $first, after: $after) {
         totalCount pageInfo { hasNextPage nextCursor }
         edges { cursor node { id streamId sender recipient token deposit withdrawn status } }
       }
     }`,
-  GetAddressStreams: `
+  },
+  GetAddressStreams: {
+    maxCost: 2000,
+    query: `
     query GetAddressStreams($address: String!, $first: Int, $after: String) {
       address(address: $address) {
         address streamCount
@@ -71,20 +101,27 @@ export const PERSISTED_QUERIES: Record<string, string> = {
         }
       }
     }`,
-  GetForecast: `
+  },
+  GetForecast: {
+    maxCost: 20,
+    query: `
     query GetForecast($streamId: ID!, $at: Int) {
       forecast(streamId: $streamId, at: $at) {
         streamId accrued available projectedTotal ratePerSecond secondsRemaining asOf
       }
     }`,
-  ListWebhookSubscriptions: `
+  },
+  ListWebhookSubscriptions: {
+    maxCost: 650,
+    query: `
     query ListWebhookSubscriptions {
       webhookSubscriptions { id url events status createdAt updatedAt }
     }`,
+  },
 };
 
 export const PERSISTED_QUERY_IDS = Object.keys(PERSISTED_QUERIES);
 
-export function getPersistedQuery(queryId: string): string | undefined {
+export function getPersistedQuery(queryId: string): PersistedQueryDefinition | undefined {
   return PERSISTED_QUERIES[queryId];
 }
