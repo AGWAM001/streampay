@@ -1183,7 +1183,7 @@ export default function NotificationsSettingsPage() {
                 <li key={rule.id} style={{ margin: "12px 0" }}>
                   <span className="mono">{rule.asset}</span>
                   {" — "}{rule.threshold}{" "}{t("notifications.stroops")}
-                  {" ┬╖ "}{rule.armed ? t("notifications.thresholdArmed") : t("notifications.thresholdFired")}
+                  {" · "}{rule.armed ? t("notifications.thresholdArmed") : t("notifications.thresholdFired")}
                   <button
                     type="button"
                     className="page-btn"
@@ -1215,7 +1215,7 @@ export default function NotificationsSettingsPage() {
             <span className="muted" style={{ fontSize: 12 }}>
               {/* // i18n-ignore: notifications audit UI labels */}
               {auditTotal} recorded {auditTotal === 1 ? "entry" : "entries"} (append-only, last 200 kept)
-              {auditPrunedCount > 0 ? ` ┬╖ ${auditPrunedCount} oldest pruned` : ""}
+              {auditPrunedCount > 0 ? ` · ${auditPrunedCount} oldest pruned` : ""}
             </span>
           ) : null}
         </div>
@@ -1278,7 +1278,7 @@ export default function NotificationsSettingsPage() {
                         {entry.outcome}
                       </span>
                       <span className="badge-pill" style={{ background: "var(--surface-subtle)", color: "var(--text)" }}>
-                        {entry.source} ┬╖ {entry.actorProofType}
+                        {entry.source} · {entry.actorProofType}
                       </span>
                     </div>
                     <time className="mono muted" style={{ fontSize: 12 }}>
@@ -1379,11 +1379,9 @@ export default function NotificationsSettingsPage() {
 
       {/* Payroll Approval Reminder Preferences */}
       <section className="card" style={{ marginTop: 24 }}>
-        <h2 style={{ fontSize: 18, margin: "0 0 12px 0" }}>Payroll Approval Reminders</h2>
+        <h2 style={{ fontSize: 18, margin: "0 0 12px 0" }}>{t("notifications.payrollRemindersTitle")}</h2>
         <p className="muted" style={{ fontSize: 13, marginBottom: 16 }}>
-          Pending payroll runs generate approval reminders at 48h, 24h, and 4h before the
-          deadline, then escalate to an admin if the deadline passes. Escalation notifications
-          always fire regardless of this preference.
+          {t("notifications.payrollRemindersHelp")}
         </p>
         <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
           <input
@@ -1393,11 +1391,11 @@ export default function NotificationsSettingsPage() {
               setReminderPrefs({ disableReminders: !e.target.checked })
             }
           />
-          <span style={{ fontSize: 14 }}>Receive payroll approval reminder notifications</span>
+          <span style={{ fontSize: 14 }}>{t("notifications.payrollRemindersEnable")}</span>
         </label>
         {reminderPrefs.disableReminders && (
           <p className="muted" style={{ fontSize: 12, marginTop: 8 }}>
-            Reminders are off. Escalation notifications to admins are unaffected.
+            {t("notifications.payrollRemindersOff")}
           </p>
         )}
       </section>
