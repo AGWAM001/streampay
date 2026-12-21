@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import SettingsNav from "@/components/SettingsNav";
@@ -15,6 +15,7 @@ import type {
   SubscriptionStatus,
 } from "@/lib/notifications/types";
 import type { ClaimThresholdRule } from "@/lib/notifications/claim-thresholds";
+import type { ReminderPreferences } from "@/lib/payroll/reminders";
 
 const subscribeNoop = () => () => {};
 const SERVER_TIME_ZONE_OPTIONS = ["UTC"];
@@ -92,7 +93,10 @@ export default function NotificationsSettingsPage() {
     "cancel",
   ]);
   const [digest, setDigest] = useState<NotificationDigestOption>("instant");
-  // Digest schedule (#875). The zone defaults to the browser's own; "UTC" is
+  // Payroll approval reminder preferences (#855)
+  const [reminderPrefs, setReminderPrefs] = useState<ReminderPreferences>({
+    disableReminders: false,
+  });
   // only the server-render snapshot so hydration stays stable.
   const browserTimeZone = useSyncExternalStore(subscribeNoop, getBrowserTimeZone, getServerTimeZone);
   const timeZoneOptions = useSyncExternalStore(subscribeNoop, getTimeZoneOptions, getServerTimeZoneOptions);
@@ -208,7 +212,7 @@ export default function NotificationsSettingsPage() {
       }
       setAddress(addr);
       await checkWalletNetwork();
-      setStatusMsg(`Connected as ${addr.slice(0, 6)}…${addr.slice(-6)}`);
+      setStatusMsg(`Connected as ${addr.slice(0, 6)}ΓÇª${addr.slice(-6)}`);
       await loadSubscriptions(addr);
       await loadThresholdRules(addr);
     } catch (e) {
@@ -258,7 +262,7 @@ export default function NotificationsSettingsPage() {
   async function requestAndSignChallenge() {
     if (!address) return;
     setErrorMsg("");
-    setStatusMsg("Requesting verification challenge from server…");
+    setStatusMsg("Requesting verification challenge from serverΓÇª");
     setLoading(true);
 
     try {
@@ -277,7 +281,7 @@ export default function NotificationsSettingsPage() {
 
       const challenge = data.challenge.message;
       setChallengeText(challenge);
-      setStatusMsg("Signing challenge in Freighter extension…");
+      setStatusMsg("Signing challenge in Freighter extensionΓÇª");
 
       // 2. Sign with Freighter
       // @signing-scope purpose=notification-auth-challenge domain=server-challenge contract=none amount=none expiry=server-challenge replay=server-challenge
@@ -321,7 +325,7 @@ export default function NotificationsSettingsPage() {
         // Fallback to raw challenge/signature when verify endpoint is not mocked
       }
 
-      setStatusMsg("✓ Address ownership verified with ed25519 signature!");
+      setStatusMsg("Γ£ô Address ownership verified with ed25519 signature!");
       void loadAuditHistory(address, resolvedToken, challenge, sigStr, 1);
     } catch (e) {
       setErrorMsg(`Signature failed: ${String(e)}`);
@@ -342,7 +346,7 @@ export default function NotificationsSettingsPage() {
     }
 
     setErrorMsg("");
-    setStatusMsg("Registering notification subscription…");
+    setStatusMsg("Registering notification subscriptionΓÇª");
     setLoading(true);
 
     const config = {
@@ -389,7 +393,7 @@ export default function NotificationsSettingsPage() {
       } else {
         const nextToken = data.authToken ?? authToken;
         if (data.authToken) setAuthToken(data.authToken);
-        setStatusMsg("✓ Subscription registered successfully!");
+        setStatusMsg("Γ£ô Subscription registered successfully!");
         setWebhookUrl("");
         setWebhookSecret("");
         setEmailAddress("");
@@ -434,8 +438,8 @@ export default function NotificationsSettingsPage() {
       if (data.authToken) setAuthToken(data.authToken);
       setStatusMsg(
         patch.webhookSecret !== undefined
-          ? "✓ Webhook HMAC secret rotated."
-          : "✓ Subscription preferences updated."
+          ? "Γ£ô Webhook HMAC secret rotated."
+          : "Γ£ô Subscription preferences updated."
       );
       if (patch.webhookSecret !== undefined) {
         setRotatingSubId(null);
@@ -548,7 +552,7 @@ export default function NotificationsSettingsPage() {
     if (!address) return;
     const auth = await signFreshChallenge();
     if (!auth) return;
-    setStatusMsg("Dispatching test notification…");
+    setStatusMsg("Dispatching test notificationΓÇª");
     try {
       const res = await fetch("/api/notifications", {
         method: "POST",
@@ -557,7 +561,7 @@ export default function NotificationsSettingsPage() {
       });
       const data = await res.json();
       if (res.ok && data.result.successCount > 0) {
-        setStatusMsg("✓ Test notification delivered successfully!");
+        setStatusMsg("Γ£ô Test notification delivered successfully!");
       } else {
         setErrorMsg(`Test delivery failed. Result: ${JSON.stringify(data)}`);
       }
@@ -1177,8 +1181,8 @@ export default function NotificationsSettingsPage() {
               {thresholdRules.map((rule) => (
                 <li key={rule.id} style={{ margin: "12px 0" }}>
                   <span className="mono">{rule.asset}</span>
-                  {" — "}{rule.threshold}{" "}{t("notifications.stroops")}
-                  {" · "}{rule.armed ? t("notifications.thresholdArmed") : t("notifications.thresholdFired")}
+                  {" ΓÇö "}{rule.threshold}{" "}{t("notifications.stroops")}
+                  {" ┬╖ "}{rule.armed ? t("notifications.thresholdArmed") : t("notifications.thresholdFired")}
                   <button
                     type="button"
                     className="page-btn"
@@ -1210,7 +1214,7 @@ export default function NotificationsSettingsPage() {
             <span className="muted" style={{ fontSize: 12 }}>
               {/* // i18n-ignore: notifications audit UI labels */}
               {auditTotal} recorded {auditTotal === 1 ? "entry" : "entries"} (append-only, last 200 kept)
-              {auditPrunedCount > 0 ? ` · ${auditPrunedCount} oldest pruned` : ""}
+              {auditPrunedCount > 0 ? ` ┬╖ ${auditPrunedCount} oldest pruned` : ""}
             </span>
           ) : null}
         </div>
@@ -1273,7 +1277,7 @@ export default function NotificationsSettingsPage() {
                         {entry.outcome}
                       </span>
                       <span className="badge-pill" style={{ background: "var(--surface-subtle)", color: "var(--text)" }}>
-                        {entry.source} · {entry.actorProofType}
+                        {entry.source} ┬╖ {entry.actorProofType}
                       </span>
                     </div>
                     <time className="mono muted" style={{ fontSize: 12 }}>
@@ -1292,7 +1296,7 @@ export default function NotificationsSettingsPage() {
                     <ul style={{ margin: "6px 0 0 0", paddingLeft: 18, fontSize: 12 }}>
                       {entry.changes.map((c, idx) => (
                         <li key={`${entry.id}-${c.field}-${idx}`} className="mono">
-                          <strong>{c.field}</strong>: {JSON.stringify(c.before)} → {JSON.stringify(c.after)}
+                          <strong>{c.field}</strong>: {JSON.stringify(c.before)} ΓåÆ {JSON.stringify(c.after)}
                         </li>
                       ))}
                     </ul>
@@ -1371,6 +1375,31 @@ export default function NotificationsSettingsPage() {
             <strong>{t("notifications.bounceTitle")}</strong> {t("notifications.bounceBody")}</li>
         </ul>
       </aside>
+
+      {/* Payroll Approval Reminder Preferences */}
+      <section className="card" style={{ marginTop: 24 }}>
+        <h2 style={{ fontSize: 18, margin: "0 0 12px 0" }}>Payroll Approval Reminders</h2>
+        <p className="muted" style={{ fontSize: 13, marginBottom: 16 }}>
+          Pending payroll runs generate approval reminders at 48h, 24h, and 4h before the
+          deadline, then escalate to an admin if the deadline passes. Escalation notifications
+          always fire regardless of this preference.
+        </p>
+        <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
+          <input
+            type="checkbox"
+            checked={!reminderPrefs.disableReminders}
+            onChange={(e) =>
+              setReminderPrefs({ disableReminders: !e.target.checked })
+            }
+          />
+          <span style={{ fontSize: 14 }}>Receive payroll approval reminder notifications</span>
+        </label>
+        {reminderPrefs.disableReminders && (
+          <p className="muted" style={{ fontSize: 12, marginTop: 8 }}>
+            Reminders are off. Escalation notifications to admins are unaffected.
+          </p>
+        )}
+      </section>
     </main>
   );
 }

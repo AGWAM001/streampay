@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach } from "node:test";
+﻿import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -426,7 +426,7 @@ describe("NotificationsSettingsPage", () => {
       fireSubmit(form);
     });
 
-    assert.ok(container.textContent?.includes("✓ Subscription registered successfully!"));
+    assert.ok(container.textContent?.includes("Γ£ô Subscription registered successfully!"));
     assert.equal(subscribeBody?.address, TEST_ADDR);
     assert.equal(subscribeBody?.config?.webhook?.url, "https://api.acme.corp/streampay-hook");
     assert.equal(urlInput.value, "");
@@ -721,5 +721,144 @@ describe("NotificationsSettingsPage", () => {
     assert.ok(container.textContent?.includes("daily_digest"));
     assert.ok(container.textContent?.includes("#2 update"));
     assert.ok(container.textContent?.includes("#1 subscribe"));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Pure-logic tests for payroll approval reminders (#855)
+// These do not render any React component and run on the node:test runner.
+// ---------------------------------------------------------------------------
+
+import {
+  dueReminders,
+  applyPreferences,
+  reminderKey,
+  type PayrollRun,
+  type ReminderPreferences,
+} from "../lib/payroll/reminders.ts";
+
+const REMINDER_DEADLINE = 1_800_000_000;
+
+function makePayrollRun(overrides: Partial<PayrollRun> = {}): PayrollRun {
+  return {
+    id: "run_int_1",
+    status: "pending",
+    period: "2026-12",
+    total: "50000.00 USDC",
+    employeeCount: 10,
+    deadlineAt: REMINDER_DEADLINE,
+    approverAddress: "GAPPROVER",
+    makerAddress: "GMAKER",
+    timezone: "UTC",
+    ...overrides,
+  };
+}
+
+interface FakeDelivery {
+  address: string;
+  kind: string;
+  summary: string;
+}
+
+class FakeReminderNotifier {
+  readonly delivered: FakeDelivery[] = [];
+  notify(address: string, kind: string, summary: string): void {
+    this.delivered.push({ address, kind, summary });
+  }
+}
+
+function dispatchReminders(
+  r: PayrollRun,
+  nowSecs: number,
+  sentLog: Set<string>,
+  prefs: ReminderPreferences,
+  notifier: FakeReminderNotifier
+): Set<string> {
+  const due = applyPreferences(dueReminders(r, nowSecs, sentLog), prefs);
+  for (const reminder of due) {
+    notifier.notify(reminder.address, reminder.kind, reminder.summary);
+    sentLog.add(reminder.key);
+  }
+  return sentLog;
+}
+
+describe("payroll approval reminders — pure logic integration", () => {
+  let notifier: FakeReminderNotifier;
+  let sentLog: Set<string>;
+
+  beforeEach(() => {
+    notifier = new FakeReminderNotifier();
+    sentLog = new Set();
+  });
+
+  it("delivers reminder_48h once when now is exactly at the 48h threshold", () => {
+    const now = REMINDER_DEADLINE - 48 * 60 * 60;
+    dispatchReminders(makePayrollRun(), now, sentLog, { disableReminders: false }, notifier);
+    assert.equal(notifier.delivered.length, 1);
+    assert.equal(notifier.delivered[0].kind, "reminder_48h");
+    assert.equal(notifier.delivered[0].address, "GAPPROVER");
+  });
+
+  it("does not duplicate reminders across consecutive evaluations", () => {
+    const now = REMINDER_DEADLINE - 48 * 60 * 60;
+    dispatchReminders(makePayrollRun(), now, sentLog, { disableReminders: false }, notifier);
+    dispatchReminders(makePayrollRun(), now, sentLog, { disableReminders: false }, notifier);
+    assert.equal(notifier.delivered.length, 1);
+  });
+
+  it("escalates past deadline and does not duplicate escalation", () => {
+    const past = REMINDER_DEADLINE + 3600;
+    dispatchReminders(makePayrollRun(), past, sentLog, { disableReminders: false }, notifier);
+    assert.equal(notifier.delivered.length, 1);
+    assert.equal(notifier.delivered[0].kind, "escalation");
+    dispatchReminders(makePayrollRun(), past, sentLog, { disableReminders: false }, notifier);
+    assert.equal(notifier.delivered.length, 1);
+  });
+
+  it("approved run generates no reminders", () => {
+    const now = REMINDER_DEADLINE - 48 * 60 * 60;
+    dispatchReminders(makePayrollRun({ status: "approved" }), now, sentLog, { disableReminders: false }, notifier);
+    assert.equal(notifier.delivered.length, 0);
+  });
+
+  it("escalation fires even when reminders are disabled in preferences", () => {
+    const past = REMINDER_DEADLINE + 1;
+    dispatchReminders(makePayrollRun(), past, sentLog, { disableReminders: true }, notifier);
+    assert.equal(notifier.delivered.length, 1);
+    assert.equal(notifier.delivered[0].kind, "escalation");
+  });
+
+  it("opts out of reminders but not escalation", () => {
+    const now = REMINDER_DEADLINE - 4 * 60 * 60;
+    dispatchReminders(makePayrollRun(), now, sentLog, { disableReminders: true }, notifier);
+    assert.equal(notifier.delivered.length, 0);
+  });
+
+  it("notification summary contains run period, total, and employee count", () => {
+    const now = REMINDER_DEADLINE - 24 * 60 * 60;
+    dispatchReminders(makePayrollRun(), now, sentLog, { disableReminders: false }, notifier);
+    const summaries = notifier.delivered.map((d) => d.summary).join(" ");
+    assert.ok(summaries.includes("2026-12"), "should include period");
+    assert.ok(summaries.includes("50000.00 USDC"), "should include total");
+    assert.ok(summaries.includes("10"), "should include employee count");
+  });
+
+  it("escalation never goes to the maker address (maker-checker separation)", () => {
+    const past = REMINDER_DEADLINE + 1;
+    dispatchReminders(makePayrollRun(), past, sentLog, { disableReminders: false }, notifier);
+    for (const delivery of notifier.delivered) {
+      if (delivery.kind === "escalation") {
+        assert.notEqual(delivery.address, "GMAKER");
+      }
+    }
+  });
+
+  it("reminderKey is stable and unique across run ids and kinds", () => {
+    const k1 = reminderKey("run_a", "reminder_48h");
+    const k2 = reminderKey("run_a", "reminder_24h");
+    const k3 = reminderKey("run_b", "reminder_48h");
+    assert.notEqual(k1, k2);
+    assert.notEqual(k1, k3);
+    assert.equal(reminderKey("run_a", "reminder_48h"), k1);
   });
 });
