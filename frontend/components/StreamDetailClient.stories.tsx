@@ -96,7 +96,7 @@ export const OverWithdrawal: Story = {
     const canvas = await accrualLoaded(canvasElement);
     const over = (BigInt(ACTIVE_AVAILABLE) + 1n).toString();
     await userEvent.type(canvas.getByLabelText(/withdrawal amount/i), over);
-    await expect(await canvas.findByText(/would reject it with AmountExceedsAvailable/)).toBeVisible();
+    await expect(await canvas.findByText(/exceeds the accrued balance/)).toBeVisible();
   },
 };
 

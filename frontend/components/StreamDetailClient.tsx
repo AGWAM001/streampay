@@ -18,6 +18,12 @@ import {
 import type { StreamView } from "@/lib/stream-types";
 import { useWallet } from "@/lib/wallet-context";
 import { formatAmount } from "@/lib/format";
+import {
+  confirmCashOutAmount,
+  validateCashOutAmount,
+  type AnchorLimits,
+} from "@/lib/offramp/amount";
+import CashOutAmountStep from "@/components/offramp/CashOutAmountStep";
 import type { AssetMeta } from "@/lib/stellar";
 import StreamTimeline from "./StreamTimeline";
 import { ConnectedTrustlineAssistant } from "./TrustlineAssistant";
@@ -36,10 +42,15 @@ function snapshotFromStream(stream: StreamView): StreamSnapshot {
   };
 }
 
+const MIN_CLAIM = 1n;
+
 export default function StreamDetailClient({
   initialStream,
+  anchorLimits = null,
 }: {
   initialStream: StreamView;
+  /** Terms reported by the selected anchor, in smallest token units. */
+  anchorLimits?: AnchorLimits | null;
 }) {
   const id = initialStream.id;
   const [stream, setStream] = useState<StreamView>(initialStream);
@@ -78,7 +89,6 @@ export default function StreamDetailClient({
   // Unique IDs for ARIA label associations
   const withdrawHeadingId = useId();
   const withdrawAmountId = useId();
-  const withdrawHintId = useId();
   const withdrawMaxHintId = useId();
   const cancelHeadingId = useId();
   const cancelWarningId = useId();
@@ -156,8 +166,17 @@ export default function StreamDetailClient({
     deposit > 0n ? Math.min(100, Number((withdrawn * 100n) / deposit)) : 0;
   const isRecipient = address !== null && address === stream.recipient;
   const isSender = address !== null && address === stream.sender;
-  const overWithdrawal =
-    available !== null && amount !== "" && BigInt(amount || "0") > available;
+  const decimalsReady = assetMeta !== null;
+  const withdrawTerms = {
+    decimals: assetMeta?.decimals ?? 0,
+    code: assetMeta?.code ?? "units",
+    minAmount: anchorLimits?.minAmount ?? MIN_CLAIM,
+    maxAmount: anchorLimits?.maxAmount ?? null,
+  };
+  // Live validation against the canonical available balance and anchor limits.
+  const validation = decimalsReady
+    ? validateCashOutAmount(amount, available, withdrawTerms)
+    : { valid: false, amount: 0n, error: "Loading asset decimals…" };
 
   // Current displayed value for the live counter
   const displayRaw =
@@ -172,24 +191,53 @@ export default function StreamDetailClient({
       : displayRaw.toString();
 
   async function doWithdraw(max: boolean) {
-    if (!address) return;
+    if (!address || !decimalsReady) return;
     setActionError("");
     setStatus("");
     try {
+      const freshAvailable = BigInt(await readAvailableAction(id));
       if (max) {
+        const confirmMax = confirmCashOutAmount(
+          freshAvailable,
+          freshAvailable,
+          withdrawTerms
+        );
+        if (!confirmMax.valid) {
+          setActionError(confirmMax.error ?? "Amount is not valid.");
+          return;
+        }
         const { withdrawMaxFromStream } = await import("@/lib/stellar");
         const paid = await withdrawMaxFromStream(address, stream.id, signTransaction);
         setStatus(`Claimed ${fmtUnits(paid, assetMeta)}.`);
       } else {
-        if (overWithdrawal) {
-          setActionError(
-            `Amount exceeds the accrued balance (${displayValue}). Try "Withdraw max".`
-          );
+        if (!validation.valid) {
+          setActionError(validation.error ?? "Enter a valid amount.");
+          return;
+        }
+        // Confirmation re-validates against a fresh accrued read. The amount
+        // is never silently increased.
+        const confirm = confirmCashOutAmount(
+          validation.amount,
+          freshAvailable,
+          withdrawTerms
+        );
+        if (!confirm.valid) {
+          setActionError(confirm.error ?? "Amount is not valid.");
           return;
         }
         const { withdrawFromStream } = await import("@/lib/stellar");
-        await withdrawFromStream(address, stream.id, amount || "0", signTransaction);
-        setStatus("Withdrawal sent.");
+        await withdrawFromStream(
+          address,
+          stream.id,
+          confirm.amount.toString(),
+          signTransaction
+        );
+        setStatus(
+          `Withdrawal sent: ${formatAmount(
+            confirm.amount,
+            withdrawTerms.decimals
+          )} ${withdrawTerms.code}.`
+        );
       }
       setAmount("");
       await engineRef.current?.refresh();
@@ -356,36 +404,28 @@ export default function StreamDetailClient({
       {isRecipient && isStreaming && (
         <section className="card" aria-labelledby={withdrawHeadingId}>
           <h2 id={withdrawHeadingId}>Withdraw accrued funds</h2>
-          <div
-            className="row"
-            role="group"
-            aria-labelledby={withdrawHeadingId}
-          >
-            {/* Explicit label + aria-describedby for the number input */}
-            <label htmlFor={withdrawAmountId} className="sr-only">
-              Withdrawal amount in smallest token units
-            </label>
-            <input
-              id={withdrawAmountId}
-              type="number"
-              min="0"
-              placeholder="amount (defaults to available)"
-              value={amount}
-              onChange={(event) => setAmount(event.target.value)}
-              aria-describedby={withdrawHintId}
-              aria-invalid={overWithdrawal || undefined}
-            />
-            <span id={withdrawHintId} className="sr-only">
-              Leave blank to use &ldquo;Withdraw max&rdquo;. Current available
-              balance: {available?.toString() ?? "loading"} units.
-            </span>
-
-            <button type="button" onClick={() => void doWithdraw(false)}>
+          <CashOutAmountStep
+            available={available}
+            decimals={withdrawTerms.decimals}
+            code={withdrawTerms.code}
+            anchorLimits={anchorLimits}
+            amount={amount}
+            onAmountChange={setAmount}
+            inputId={withdrawAmountId}
+            inputLabel={`Withdrawal amount in ${withdrawTerms.code}`}
+          />
+          <div className="row">
+            <button
+              type="button"
+              onClick={() => void doWithdraw(false)}
+              disabled={!validation.valid}
+            >
               Withdraw
             </button>
             <button
               type="button"
               onClick={() => void doWithdraw(true)}
+              disabled={available === null || available === 0n}
               aria-describedby={withdrawMaxHintId}
             >
               Withdraw max
@@ -395,13 +435,6 @@ export default function StreamDetailClient({
               (withdraw_max).
             </span>
           </div>
-
-          {overWithdrawal && (
-            <p className="err" role="alert">
-              That exceeds the currently accrued {available?.toString()} units —
-              the contract would reject it with AmountExceedsAvailable.
-            </p>
-          )}
         </section>
       )}
 
