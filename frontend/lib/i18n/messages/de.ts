@@ -351,6 +351,8 @@ export const de: Record<MessageKey, string> = {
     "Dieses Token hat höchstens {decimals, number} Nachkommastellen — der eingegebene Betrag müsste gerundet werden.",
   "form.amountInvalid": "Das ist kein lesbarer Betrag.",
   "form.recipientRequired": "Gib eine Empfängeradresse ein.",
+  "form.draftRestored": "Entwurf wiederhergestellt.",
+  "form.discardDraft": "Verwerfen",
   "form.recipientInvalid": "Gib eine gültige Stellar-Adresse ein (G… oder C… mit gültiger Prüfsumme).",
   "form.multisigSender":
     "Du sendest von einer {threshold}-von-{signers}-Multisig: Erstellen, Aufstocken und Abbrechen dieses Streams brauchen jeweils {threshold} Freigaben.",

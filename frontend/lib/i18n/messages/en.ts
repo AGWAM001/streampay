@@ -358,6 +358,8 @@ export const en = {
     "This token has at most {decimals, number} decimal places — the amount you typed would have to be rounded.",
   "form.amountInvalid": "That is not a readable amount.",
   "form.recipientRequired": "Enter a recipient address.",
+  "form.draftRestored": "Draft restored.",
+  "form.discardDraft": "Discard",
   "form.recipientInvalid": "Enter a valid Stellar address (G… or C… with a valid checksum).",
   "form.multisigSender":
     "You are sending from a {threshold}-of-{signers} multisig: creating, topping up and cancelling this stream each need {threshold} signer approvals.",

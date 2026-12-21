@@ -617,6 +617,7 @@ function Home() {
             await refresh(String(id));
           } catch (e) {
             toast.error(describeError(e));
+            throw e;
           }
         }}
       />

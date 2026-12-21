@@ -357,6 +357,8 @@ export const es: Record<MessageKey, string> = {
   "form.amountInvalid": "Ese importe no se puede leer.",
 
   "form.recipientRequired": "Introduce una dirección de beneficiario.",
+  "form.draftRestored": "Borrador restaurado.",
+  "form.discardDraft": "Descartar",
   "form.recipientInvalid":
     "Introduce una dirección de Stellar válida (G… o C… con una suma de comprobación válida).",
   "form.multisigSender":

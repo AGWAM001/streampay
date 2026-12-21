@@ -7,6 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/lib/i18n/provider";
 import { makeFormatter } from "@/lib/i18n/format.ts";
 import { addSavedRecipient, emptyAddressBook, saveAddressBook } from "@/lib/address-book";
+import {
+  loadStreamCreationDraft,
+  saveStreamCreationDraft,
+} from "@/lib/stream-draft";
 import type { StreamArgs } from "@/lib/stellar";
 import StreamForm from "./StreamForm";
 
@@ -132,5 +136,63 @@ describe("StreamForm address book integration", () => {
     expect(recipient.readOnly).toBe(false);
     await act(async () => typeInto(recipient, ADDR_B));
     expect(recipient.value).toBe(ADDR_B);
+  });
+
+  it("restores a scoped draft and discards it back to the untouched form", async () => {
+    saveStreamCreationDraft(
+      SENDER,
+      "native",
+      { token: "", recipient: ADDR_A, deposit: "2592000", days: "30", cancelable: false },
+      Date.now()
+    );
+    await renderForm();
+
+    expect(container.textContent).toContain("Draft restored.");
+    expect(container.querySelector<HTMLInputElement>('input[placeholder="G… / C…"]')?.value).toBe(
+      ADDR_A
+    );
+    await act(async () => buttonWithText("Discard").click());
+
+    expect(loadStreamCreationDraft(SENDER)).toBeNull();
+    expect(container.textContent).not.toContain("Draft restored.");
+    expect(container.querySelector<HTMLInputElement>('input[placeholder="G… / C…"]')?.value).toBe(
+      ""
+    );
+  });
+
+  it("clears the draft after successful creation", async () => {
+    const draftArgs: StreamArgs = {
+      token: "",
+      recipient: ADDR_A,
+      deposit: "2592000",
+      days: "30",
+      cancelable: true,
+    };
+    saveStreamCreationDraft(SENDER, "native", draftArgs);
+    await renderForm();
+
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click()
+    );
+    expect(loadStreamCreationDraft(SENDER)).toBeNull();
+  });
+
+  it("keeps the draft after a rejected submission", async () => {
+    const draftArgs: StreamArgs = {
+      token: "",
+      recipient: ADDR_A,
+      deposit: "2592000",
+      days: "30",
+      cancelable: true,
+    };
+    saveStreamCreationDraft(SENDER, "native", draftArgs);
+    onCreate = vi.fn(async () => {
+      throw new Error("wallet rejected");
+    });
+    await renderForm();
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click()
+    );
+    expect(loadStreamCreationDraft(SENDER)).not.toBeNull();
   });
 });
