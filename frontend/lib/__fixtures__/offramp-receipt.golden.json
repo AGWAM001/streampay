@@ -1,0 +1,52 @@
+{
+  "schema_version": "1.0.0",
+  "stream_ids": [
+    "42",
+    "43"
+  ],
+  "withdrawal_hashes": [
+    "aabbccdd1122334455667788",
+    "deadbeef99887766554433"
+  ],
+  "withdrawals": [
+    {
+      "stream_id": "42",
+      "tx_hash": "aabbccdd1122334455667788",
+      "amount_raw": "10000000",
+      "amount_display": "1"
+    },
+    {
+      "stream_id": "43",
+      "tx_hash": "deadbeef99887766554433",
+      "amount_raw": "5000000",
+      "amount_display": "0.5"
+    }
+  ],
+  "asset": "USDC",
+  "asset_contract": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+  "total_amount_raw": "15000000",
+  "total_amount_display": "1.5",
+  "anchor_name": "Example Anchor",
+  "anchor_domain": "anchor.example.com",
+  "sep24_transaction_id": "sep24-txn-abc123",
+  "terminal_status": "completed",
+  "amount_out": "14.85",
+  "fee": "0.15",
+  "quoted_amount_out": "14.80",
+  "quoted_fee": "0.20",
+  "status_history": [
+    {
+      "status": "pending_anchor",
+      "timestamp": "2024-01-15T10:00:00.000Z"
+    },
+    {
+      "status": "pending_external",
+      "timestamp": "2024-01-15T10:05:00.000Z"
+    },
+    {
+      "status": "completed",
+      "timestamp": "2024-01-15T10:30:00.000Z"
+    }
+  ],
+  "generated_at": "2024-01-15T10:30:00.000Z"
+}

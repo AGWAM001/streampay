@@ -1815,3 +1815,96 @@ input[type="radio"] {
 
 
 
+
+/* ── Off-ramp receipt print stylesheet ───────────────────────────────────── */
+
+.offramp-receipt-export .receipt-summary {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 12px 0;
+}
+
+.offramp-receipt-export .receipt-summary dt {
+  font-weight: 600;
+  color: var(--muted, #666);
+}
+
+.offramp-receipt-export .receipt-summary dd {
+  margin: 0;
+}
+
+.offramp-receipt-export .mono {
+  font-family: monospace;
+  font-size: 0.85em;
+  word-break: break-all;
+}
+
+@media print {
+  /*
+   * Hide chrome; keep the receipt and its ancestors visible.
+   * We do NOT use `body > *:not(.offramp-receipt-export)` because the receipt
+   * is nested inside <main> — that selector hides <main> and blanks the page.
+   */
+  nav,
+  header,
+  footer,
+  .network-bar,
+  .network-warning,
+  .skip-link,
+  .toast-container {
+    display: none !important;
+  }
+
+  /* Hide every card/section that does not contain the receipt. */
+  .wrap > .card:not(:has(.offramp-receipt-export)),
+  .wrap > section:not(:has(.offramp-receipt-export)) {
+    display: none !important;
+  }
+
+  /* Strip decorative chrome from the receipt's card wrapper. */
+  .wrap > .card:has(.offramp-receipt-export),
+  .wrap > section:has(.offramp-receipt-export) {
+    border: none;
+    padding: 0;
+    margin: 0;
+    box-shadow: none;
+  }
+
+  .offramp-receipt-export {
+    page-break-inside: avoid;
+    border: 1px solid #ccc;
+    padding: 24px;
+    font-size: 11pt;
+  }
+
+  .offramp-receipt-export h2 {
+    font-size: 14pt;
+    margin-bottom: 12px;
+  }
+
+  .offramp-receipt-export .receipt-summary {
+    gap: 2px 12px;
+  }
+
+  .offramp-receipt-export .receipt-summary dt,
+  .offramp-receipt-export .receipt-summary dd {
+    page-break-inside: avoid;
+  }
+
+  /* Hide the download/print buttons row; keep receipt content. */
+  .offramp-receipt-export .row,
+  .offramp-receipt-export [role="status"] {
+    display: none !important;
+  }
+
+  /* Terminal-state alert (refunded / error) must print. */
+  .offramp-receipt-export [role="alert"] {
+    display: block !important;
+    color: #000 !important;
+    border: 1px solid #999;
+    padding: 6px 10px;
+    margin-bottom: 8px;
+    font-weight: 600;
+  }
+}
