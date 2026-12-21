@@ -275,6 +275,20 @@ When pitching or deploying StreamPay as a payroll backbone, clear boundaries bet
 
 ---
 
+## 6. Implemented discovery layer (frontend/lib/offramp/)
+
+The foundation layer is implemented under `frontend/lib/offramp/`:
+
+- `registry.ts` + `anchors.json`: typed anchor registry loaded from config. Adding an anchor requires no code change.
+- `ssrf.ts`: SSRF-conscious URL validation mirroring `indexer/src/webhooks/ssrf.ts`.
+- `sep1.ts`: SEP-1 (`stellar.toml`) discovery with HTTPS/same-registrable-domain (or allow-listed) validation, redirect/size/timeout guards. Returns distinct typed states: `unreachable`, `malformed_toml`, `missing_sep24`, `invalid_url`, `ssrf_blocked`, `oversized`, `timeout`, `ok`.
+- `sep24.ts`: SEP-24 `/info` capability probing with per-asset `fee_fixed`/`fee_percent`/`min_amount`/`max_amount`/`enabled`, capabilities keyed by code+issuer, fetched-at timestamp and TTL cache (stale-labelled on failure).
+- `quote.ts`: SEP-38 indicative quote client with fee-schedule fallback and concurrent comparison engine with partial-failure handling.
+
+Remaining recipe-only: SEP-10 authentication, SEP-24 transaction initiation, SEP-6 programmatic flow, quote creation (POST /quote), firm quotes.
+
+SEP-38 is a draft standard; quotes are indicative only and never presented as firm/locked. Draft-version assumptions are recorded in code comments.
+
 ## 6. Running the Demo Script
 
 The repository includes a working, zero-dependency demonstration script: [`scripts/anchor_offramp_demo.js`](../scripts/anchor_offramp_demo.js).
