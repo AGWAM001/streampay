@@ -152,7 +152,7 @@ describe("NotificationsSettingsPage", () => {
     assert.ok(container.textContent?.includes("Connect your Stellar wallet to manage alert channels."));
     const connectBtn = container.querySelector("button");
     assert.equal(connectBtn?.textContent?.trim(), "Connect Freighter Wallet");
-    assert.equal(container.querySelector("form"), null);
+    assert.equal(container.querySelector("#webhook-url"), null);
   });
 
   it("surfaces recoverable error when wallet connection fails", async () => {
@@ -262,7 +262,7 @@ describe("NotificationsSettingsPage", () => {
     });
 
     assert.ok(container.textContent?.includes("Too many verification requests. Please try again later."));
-    assert.equal(container.querySelector("form"), null);
+    assert.equal(container.querySelector("#webhook-url"), null);
   });
 
   it("surfaces recoverable error when user rejects signature", async () => {
@@ -294,7 +294,7 @@ describe("NotificationsSettingsPage", () => {
     });
 
     assert.ok(container.textContent?.includes("User rejected signature request."));
-    assert.equal(container.querySelector("form"), null);
+    assert.equal(container.querySelector("#webhook-url"), null);
   });
 
   it("invalid input shows field errors and blocks save", async () => {

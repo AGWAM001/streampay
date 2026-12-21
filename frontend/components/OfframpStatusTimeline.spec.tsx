@@ -2,10 +2,15 @@
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import OfframpStatusTimeline from "./OfframpStatusTimeline";
 import type { OfframpTrackerTimeline } from "@/lib/offramp-status";
+
+vi.mock("@/lib/i18n/provider", async () => {
+  const { makeFormatter } = await import("@/lib/i18n/format");
+  return { useT: () => makeFormatter("en") };
+});
 
 const ACCOUNT = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7";
 

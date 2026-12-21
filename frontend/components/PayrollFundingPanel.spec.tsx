@@ -9,6 +9,11 @@ import type { RosterEmployee } from "@/lib/payroll-roster";
 import type { FundingBalanceRead } from "@/lib/payroll/funding-check";
 import type { FundingAlertNotification } from "@/lib/notifications/funding-alerts";
 
+vi.mock("@/lib/i18n/provider", async () => {
+  const { makeFormatter } = await import("@/lib/i18n/format");
+  return { useT: () => makeFormatter("en") };
+});
+
 const ADDRESS = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 const NOW = 1_800_000_000;
 

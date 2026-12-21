@@ -2,7 +2,7 @@
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import PayrollCalendarPanel from "./PayrollCalendarPanel";
 import {
@@ -11,6 +11,11 @@ import {
   type PayrollCalendar,
 } from "@/lib/payroll-calendar";
 import type { RosterEmployee } from "@/lib/payroll-roster";
+
+vi.mock("@/lib/i18n/provider", async () => {
+  const { makeFormatter } = await import("@/lib/i18n/format");
+  return { useT: () => makeFormatter("en") };
+});
 
 const calendar: PayrollCalendar = {
   id: "berlin-monthly",
@@ -108,7 +113,7 @@ describe("PayrollCalendarPanel", () => {
   it("auto-generated draft run from the roster is shown with per-asset totals", () => {
     render();
     const text = container.textContent ?? "";
-    expect(text).toContain("calrun-berlin-monthly-0: 1 line(s)");
+    expect(text).toContain("calrun-berlin-monthly-0: 1 line");
     expect(text).toContain("asset-x total 3100000000 smallest units");
     expect(text).toContain("draft only; maker-checker approval and signing are separate");
   });

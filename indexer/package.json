@@ -9,7 +9,7 @@
     "fixture:webhook:generate": "tsx scripts/generate-webhook-fixture.ts",
     "start": "npm run build && node dist/index.js",
     "build": "tsc --outDir dist",
-    "test": "npm run build && node --test dist && node --test dist/retention-redaction.fixtures.test.js",
+    "test": "npm run build && node --test \"dist/**/*.test.js\"",
     "outbox:replay": "npm run build --silent && node dist/outbox/replay-cli.js",
     "audit:verify": "npm run build --silent && node dist/audit/verify-cli.js",
     "warehouse:export": "npm run build --silent && node dist/warehouse/export-cli.js",

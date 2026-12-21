@@ -1,6 +1,7 @@
 "use client";
 
 import { useId } from "react";
+import { useT } from "@/lib/i18n/provider";
 import {
   formatBandWarningText,
   type BandCheckResult,
@@ -25,6 +26,7 @@ export default function SalaryBandWarnings({
   acknowledged: boolean;
   onAcknowledgeChange: (acknowledged: boolean) => void;
 }) {
+  const t = useT();
   const id = useId();
   const warnings = rows.filter(
     (row): row is { label?: string; check: Extract<BandCheckResult, { status: "out_of_band" }> } =>
@@ -53,8 +55,7 @@ export default function SalaryBandWarnings({
       }}
     >
       <div id={titleId} style={{ fontWeight: 700, marginBottom: "6px" }}>
-        // i18n-ignore: salary-band guardrail UI
-        Salary-band warning
+        {t("salaryBands.warningTitle")}
       </div>
       {warnings.length > 0 && (
         <ul style={{ margin: "0 0 8px", paddingLeft: "18px" }}>
@@ -82,9 +83,7 @@ export default function SalaryBandWarnings({
             style={{ marginTop: "3px" }}
           />
           <span>
-            // i18n-ignore: salary-band guardrail UI
-            I understand the entered rate is outside the configured salary band and
-            want to continue anyway.
+            {t("salaryBands.acknowledge")}
           </span>
         </label>
       )}

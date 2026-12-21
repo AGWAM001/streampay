@@ -2,7 +2,7 @@
   "entries": [
     {
       "file": "lib/wallet-context.tsx",
-      "match": "adapter.signTransaction(txXdr, network)",
+      "match": "adapter.signTransaction(txXdr, activeNetwork)",
       "reason": "Generic pass-through of a caller-built transaction to the connected wallet adapter. The scope is declared where each flow builds the transaction, and each adapter declares its own scope at the primitive call."
     },
     {

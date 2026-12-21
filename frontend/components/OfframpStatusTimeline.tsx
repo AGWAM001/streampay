@@ -19,6 +19,7 @@ import {
   offrampStatusLabel,
   type OfframpTrackerTimeline,
 } from "@/lib/offramp-status";
+import { useT } from "@/lib/i18n/provider";
 
 export interface OfframpStatusTimelineProps {
   timeline: OfframpTrackerTimeline;
@@ -33,22 +34,23 @@ function formatWhen(iso: string | null): string {
 export default function OfframpStatusTimeline({
   timeline,
 }: OfframpStatusTimelineProps) {
+  const t = useT();
   return (
-    <section aria-label="Off-ramp status" data-testid="offramp-timeline">
+    <section aria-label={t("offrampStatus.aria")} data-testid="offramp-timeline">
       <header>
         <h3 style={{ margin: "0 0 4px" }}>
           {offrampStatusLabel(timeline.status)}
           {timeline.asset_code ? ` · ${timeline.asset_code}` : ""}
         </h3>
         <p className="muted" style={{ margin: "0 0 4px" }}>
-          via {timeline.anchor_domain} · transaction {timeline.anchor_tx_id}
+          {t("offrampStatus.viaTransaction", { domain: timeline.anchor_domain, id: timeline.anchor_tx_id })}
         </p>
         <p className="muted" style={{ margin: "0 0 12px" }} data-testid="offramp-poll-state">
           {offrampPollStateLabel(timeline)}
           {timeline.raw_status ? (
             <>
               {" "}
-              · anchor status <code>{timeline.raw_status}</code>
+              {t("offrampStatus.anchorStatus")} <code>{timeline.raw_status}</code>
             </>
           ) : null}
           {timeline.last_polled_at
@@ -59,7 +61,7 @@ export default function OfframpStatusTimeline({
 
       {timeline.history.length === 0 ? (
         <p className="muted" data-testid="offramp-empty">
-          No status reported by the anchor yet.
+          {t("offrampStatus.noneReported")}
         </p>
       ) : (
         <ol style={{ margin: 0, paddingLeft: 20 }}>
@@ -71,10 +73,10 @@ export default function OfframpStatusTimeline({
               {!entry.applied ? (
                 <span className="muted">
                   {" "}
-                  (recorded, not applied{entry.note ? `: ${entry.note}` : ""})
+                  {t("offrampStatus.recordedNotApplied")}{entry.note ? `: ${entry.note}` : ""})
                 </span>
               ) : entry.regressed ? (
-                <span className="muted"> (anchor moved status backwards)</span>
+                <span className="muted"> {t("offrampStatus.regressed")}</span>
               ) : entry.note ? (
                 <span className="muted"> ({entry.note})</span>
               ) : null}

@@ -6,8 +6,14 @@
  * memory, calls `transform`, and posts the reply back. The host enforces
  * the budgets the worker cannot enforce on itself:
  *
- *   - wall-clock: a timer terminates the worker after `timeoutMs`; a
- *     runaway plugin is killed, never left spinning;
+ *   - wall-clock: a timer terminates the worker after `timeoutMs` of
+ *     plugin execution (instantiation + `transform`, measured from the
+ *     worker's `ready` message — worker spawn/module-load time is host
+ *     overhead, not plugin work, and charging it against the budget made
+ *     the 500 ms default fall back on cold spawns); a runaway plugin is
+ *     killed, never left spinning. Spawn itself is bounded separately by
+ *     {@link WORKER_SPAWN_TIMEOUT_MS} so a worker that never becomes ready
+ *     still falls back instead of stalling the caller;
  *   - output size: the worker rejects lengths above the cap, and the host
  *     re-checks the reply bytes;
  *   - memory: validated before the worker starts (see `validate.ts`).
@@ -31,6 +37,14 @@ import {
 import { validatePlugin } from "./validate.js";
 import type { PluginWorkerData, PluginWorkerResult } from "./worker.js";
 import type { DecodedEvent, EventValue } from "../types.js";
+
+/**
+ * Bound on worker spawn + module load, before the worker signals `ready`
+ * and the plugin's own `timeoutMs` budget starts. Generous on purpose:
+ * cold spawn is ~250–550 ms on a loaded box, and this timer exists only
+ * so a worker that never starts cannot stall the caller forever.
+ */
+export const WORKER_SPAWN_TIMEOUT_MS = 10_000;
 
 export type TransformOutcome =
   | { status: "transformed"; output: Record<string, EventValue>; durationMs: number }
@@ -101,24 +115,43 @@ export class WasmPluginHost {
 
     return new Promise<TransformOutcome>((resolve) => {
       let settled = false;
+      let budgetTimer: ReturnType<typeof setTimeout> | undefined;
       const finish = (outcome: TransformOutcome): void => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        clearTimeout(spawnTimer);
+        if (budgetTimer) clearTimeout(budgetTimer);
         void worker.terminate();
         resolve(done(outcome));
       };
-      const timer = setTimeout(() => {
+      // Until the worker signals `ready`, only the spawn bound runs: spawn
+      // and module load are host overhead, and charging them against
+      // `timeoutMs` made cold invocations fall back before the plugin ran.
+      const spawnTimer = setTimeout(() => {
         finish({
           status: "fallback",
-          reason: `plugin exceeded the ${resolved.timeoutMs}ms wall-clock budget`,
+          reason: `plugin worker did not start within ${WORKER_SPAWN_TIMEOUT_MS}ms`,
           durationMs: 0,
         });
-      }, resolved.timeoutMs);
-      // The timer must not keep the process alive on its own.
-      timer.unref?.();
+      }, WORKER_SPAWN_TIMEOUT_MS);
+      // The timers must not keep the process alive on their own; the
+      // worker handle does that while an invocation is in flight.
+      spawnTimer.unref?.();
 
       worker.on("message", (result: PluginWorkerResult) => {
+        if ("ready" in result && result.ready) {
+          if (settled || budgetTimer) return;
+          clearTimeout(spawnTimer);
+          budgetTimer = setTimeout(() => {
+            finish({
+              status: "fallback",
+              reason: `plugin exceeded the ${resolved.timeoutMs}ms wall-clock budget`,
+              durationMs: 0,
+            });
+          }, resolved.timeoutMs);
+          budgetTimer.unref?.();
+          return;
+        }
         if ("dropped" in result && result.dropped) {
           finish({ status: "dropped", durationMs: 0 });
           return;
@@ -153,9 +186,10 @@ export class WasmPluginHost {
         finish({ status: "fallback", reason: `plugin worker error: ${err.message}`, durationMs: 0 });
       });
       worker.on("exit", (code) => {
-        if (code !== 0) {
-          finish({ status: "fallback", reason: `plugin worker exited with code ${code}`, durationMs: 0 });
-        }
+        // A result message is always posted before the worker can exit, so
+        // an exit that reaches here first means no reply is coming — even
+        // with code 0. Fall back now instead of waiting out a timer.
+        finish({ status: "fallback", reason: `plugin worker exited with code ${code}`, durationMs: 0 });
       });
     });
   }

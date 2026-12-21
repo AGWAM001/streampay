@@ -249,10 +249,17 @@ export default function StreamForm({
   const { t, locale, formatToken } = useLocale();
 
   useEffect(() => {
+    // Synchronizing form state from localStorage (an external system) when
+    // the connected sender changes, like the presets load above.
     if (saveTimer.current) clearTimeout(saveTimer.current);
     suppressAutosave.current = true;
-    setArgs(DEFAULT_ARGS);
-    setAsset("native");
+    // A locked template checkout owns asset/args: a saved draft (or the
+    // defaults) must never overwrite the approved template fields.
+    if (!locked) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setArgs(DEFAULT_ARGS);
+      setAsset("native");
+    }
     setDraftRestored(false);
     setDraftDirty(false);
 
@@ -261,7 +268,7 @@ export default function StreamForm({
       return;
     }
 
-    const draft = loadStreamCreationDraft(sender);
+    const draft = locked ? null : loadStreamCreationDraft(sender);
     if (draft) {
       setAsset(draft.asset);
       setArgs(draft.args);
@@ -269,10 +276,11 @@ export default function StreamForm({
     }
     suppressAutosave.current = false;
     setReadySender(sender);
-  }, [sender]);
+  }, [sender, locked]);
 
   useEffect(() => {
-    if (!sender || readySender !== sender || !draftDirty || suppressAutosave.current) {
+    // Never autosave a locked template checkout over the sender's draft.
+    if (locked || !sender || readySender !== sender || !draftDirty || suppressAutosave.current) {
       return;
     }
     if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -284,10 +292,10 @@ export default function StreamForm({
       if (saveTimer.current) clearTimeout(saveTimer.current);
       saveTimer.current = null;
     };
-  }, [sender, readySender, draftDirty, asset, args]);
+  }, [locked, sender, readySender, draftDirty, asset, args]);
 
   useEffect(() => {
-    if (!sender || readySender !== sender) return;
+    if (locked || !sender || readySender !== sender) return;
     const key = streamDraftStorageKey(sender);
     const onStorage = (event: StorageEvent) => {
       if (event.key !== key) return;
@@ -316,7 +324,7 @@ export default function StreamForm({
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [sender, readySender]);
+  }, [locked, sender, readySender]);
 
   // Multisig detection (issue #50): explain signer requirements for a
   // contract sender or recipient. The streaming contract itself treats them
@@ -1489,8 +1497,7 @@ export default function StreamForm({
       {bands.length > 0 && roleOptions.length > 0 && (
         <div className="row">
           <div>
-            // i18n-ignore: salary-band guardrail UI
-            <label htmlFor={`${formId}-band-role`}>Salary band role / team</label>
+            <label htmlFor={`${formId}-band-role`}>{t("salaryBands.roleTeamSelect")}</label>
             <select
               id={`${formId}-band-role`}
               value={activeBandRole}

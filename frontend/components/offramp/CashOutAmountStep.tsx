@@ -9,6 +9,7 @@ import {
   type AnchorLimits,
   type PresetPercent,
 } from "@/lib/offramp/amount";
+import { useT } from "@/lib/i18n/provider";
 
 export interface CashOutAmountStepProps {
   /** Live accrued balance in smallest units (null while loading). */
@@ -44,6 +45,7 @@ export default function CashOutAmountStep({
   inputId,
   disabled = false,
 }: CashOutAmountStepProps) {
+  const t = useT();
   const generatedId = useId();
   const resolvedInputId = inputId ?? generatedId;
   const errorId = useId();
@@ -104,8 +106,7 @@ export default function CashOutAmountStep({
     <div>
       <div
         role="group"
-        // i18n-ignore: cash-out amount presets UI
-        aria-label="Cash-out amount presets"
+        aria-label={t("cashOut.presetsAria")}
         className="row"
       >
         {presetResult.presets.map((preset) => {
@@ -164,10 +165,7 @@ export default function CashOutAmountStep({
           aria-invalid={validation.error ? true : undefined}
         />
         <span id={hintId} className="sr-only">
-          // i18n-ignore: cash-out amount presets UI
-          Enter an amount in {code}. Presets fill this field but do not submit
-          it. The amount is checked against the accrued balance and the
-          selected anchor&rsquo;s limits.
+          {t("cashOut.amountHint", { code })}
         </span>
       </div>
 

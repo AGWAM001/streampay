@@ -25,6 +25,11 @@ const ACCOUNT = "GACCOUNT000000000000000000000000000000000000000000000000A";
 
 import type { ExtendedAssetMeta } from "@/lib/asset-meta";
 
+vi.mock("@/lib/i18n/provider", async () => {
+  const { makeFormatter } = await import("@/lib/i18n/format");
+  return { useT: () => makeFormatter("en") };
+});
+
 const mocks = vi.hoisted(() => ({
   fetchExtended: vi.fn<(contractId: string, account?: string) => Promise<ExtendedAssetMeta>>(),
   getCached: vi.fn<(contractId: string, account?: string) => ExtendedAssetMeta | null>(),

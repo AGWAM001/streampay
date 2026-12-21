@@ -396,9 +396,9 @@ It also checks that every `[Cn]` cited in the text has a row, and that every row
 | C6 |   Single creation runs `validate_stream_creation`   | `contracts/streaming-payments/src/lib.rs:516` | `Self::validate_stream_creation(now, deposit_amount, start_time, end_time)?;` |
 | C7 |   Creation rejects non-positive deposit, empty window, over-long window, and over-capacity deposit   | `contracts/streaming-payments/src/lib.rs:962` | `stream::validate_capacity(deposit_amount, duration)` |
 | C8 |   Capacity check: reject iff `deposit > u128::MAX / duration`   | `contracts/streaming-payments/src/stream.rs:730` | `let cap = u128::MAX / (duration.max(1) as u128);` |
-| C9 |   Scheduling validates positive deposit, duration bound and capacity   | `contracts/stream-admin/src/schedule.rs:146` | `validate_capacity(deposit, duration)?;` |
+| C9 |   Scheduling validates positive deposit, duration bound and capacity   | `contracts/stream-admin/src/schedule.rs:149` | `validate_capacity(deposit, duration)?;` |
 | C10 |   Each occurrence shifts the window by `interval * index`   | `contracts/stream-types/src/types.rs:862` | `let shift = self.interval.saturating_mul(index as u64);` |
-| C11 |   The last shifted window end is checked to fit in u64   | `contracts/stream-admin/src/schedule.rs:181` | `.checked_add(last_shift)` |
+| C11 |   The last shifted window end is checked to fit in u64   | `contracts/stream-admin/src/schedule.rs:184` | `.checked_add(last_shift)` |
 | C12 |   Scheduled execution creates the stream internally (no protocol fee) and pays the keeper   | `contracts/streaming-payments/src/lib.rs:2916` | `let stream_id = Self::persist_new_stream(` |
 | C13 |   Top-up and accepted rate changes write the stored `deposit`   | `contracts/streaming-payments/src/lib.rs:1793` | `s.deposit = new_deposit;` |
 | C14 |   Top-up requires a positive amount   | `contracts/streaming-payments/src/lib.rs:1751` | `return Err(surface::reject(Branch::TopUpAmountNonPositive));` |
@@ -419,11 +419,11 @@ It also checks that every `[Cn]` cited in the text has a row, and that every row
 | C29 |   Treasury collectible is charged minus withdrawn   | `contracts/stream-types/src/types.rs:633` | `.checked_sub(self.withdrawn_total)` |
 | C30 |   An intent's locked escrow is (deposit + fee_budget) * remaining occurrences   | `contracts/stream-types/src/types.rs:881` | `per.checked_mul(self.occurrences_remaining as i128)` |
 | C31 |   The stored stream deposit is the requested amount; the fee is applied separately   | `contracts/streaming-payments/src/lib.rs:1026` | `treasury::apply_fee(env, &token, id, fee)?;` |
-| C32 |   Batch creation (admin) loops the core creation per input, pulling deposit + fee per stream (no per-token aggregation)   | `contracts/stream-admin/src/lib.rs:2634` | `let id = Self::call_create_stream(` |
+| C32 |   Batch creation (admin) loops the core creation per input, pulling deposit + fee per stream (no per-token aggregation)   | `contracts/stream-admin/src/lib.rs:2889` | `let id = Self::call_create_stream(` |
 | C33 |   Payout pushes to the recipient after state and event are committed   | `contracts/streaming-payments/src/lib.rs:1635` | `Branch::RecipientPayoutFailed,` |
 | C34 |   Cancel finalises status and withdrawn before any transfer   | `contracts/streaming-payments/src/lib.rs:1589` | `s.status = StreamStatus::Cancelled;` |
 | C35 |   Treasury withdrawal is bounded by collectible   | `contracts/streaming-payments/src/lib.rs:2176` | `if amount > t.collectible()? {` |
-| C36 |   Scheduling pulls the whole escrow into the contract   | `contracts/stream-admin/src/lib.rs:933` | `&total_escrow,` |
+| C36 |   Scheduling pulls the whole escrow into the contract   | `contracts/stream-admin/src/lib.rs:954` | `&total_escrow,` |
 | C37 |   Cancel split: recipient gets streamed - withdrawn, sender gets deposit - streamed   | `contracts/streaming-payments/src/stream.rs:949` | `let sender_amount = stream` |
 | C38 |   Cancel pushes each leg only if positive, mapping failures to distinct codes   | `contracts/streaming-payments/src/lib.rs:1646` | `Branch::SenderRefundFailed,` |
 | C39 |   Cancel authorisation: sender always; recipient only if cancelable   | `contracts/streaming-payments/src/lib.rs:1570` | `return Err(surface::reject(Branch::CancelStreamNotCancellable));` |
@@ -456,5 +456,5 @@ It also checks that every `[Cn]` cited in the text has a row, and that every row
 | C66 |   The indexer refuses a governed event that omits a declared data field   | `indexer/src/decoder.ts:433` | `is missing registry data field(s):` |
 | C67 |   The indexed stream id comes only from a topic the registry declares as stream_id   | `indexer/src/decoder.ts:427` | `if (field.name === "stream_id") streamId = String(positional[i]);` |
 | C68 |   Events from another contract id are journalled without a stream claim   | `indexer/src/decoder.ts:449` | `if (!fromGovernedContract) {` |
-| C69 |   An event with no stream id writes no stream projection   | `indexer/src/store.ts:402` | `if (event.streamId === null) {` |
+| C69 |   An event with no stream id writes no stream projection   | `indexer/src/store.ts:418` | `if (event.streamId === null) {` |
 <!-- claims:end -->

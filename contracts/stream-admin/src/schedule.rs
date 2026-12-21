@@ -30,7 +30,10 @@ pub const MIN_STREAM_DEPOSIT: i128 = 10_000_000;
 const TTL_THRESHOLD_LEDGERS: u32 = 200_000;
 const TTL_EXTEND_LEDGERS: u32 = 500_000;
 
-/// Storage keys for the intent state held by this contract.
+#[cfg_attr(
+    not(target_family = "wasm"),
+    doc = " Storage keys for the intent state held by this contract."
+)]
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ScheduleDataKey {

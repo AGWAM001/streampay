@@ -19,17 +19,32 @@ use streampay_types::{
 const TTL_THRESHOLD_LEDGERS: u32 = 200_000;
 const TTL_EXTEND_LEDGERS: u32 = 500_000;
 
-/// Storage keys for the template surface (admin contract).
+#[cfg_attr(
+    not(target_family = "wasm"),
+    doc = " Storage keys for the template surface (admin contract)."
+)]
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TemplateDataKey {
-    /// Versioned stream template (persistent storage).
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Versioned stream template (persistent storage)."
+    )]
     Template(u32, u32),
-    /// Highest approved version for template id (instance storage).
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Highest approved version for template id (instance storage)."
+    )]
     LatestTemplateVersion(u32),
-    /// Lineage linking stream id to template id and version (persistent).
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Lineage linking stream id to template id and version (persistent)."
+    )]
     StreamTemplateLineage(u64),
-    /// Whether a template version has been deprecated/superseded (persistent).
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Whether a template version has been deprecated/superseded (persistent)."
+    )]
     TemplateDeprecated(u32, u32),
     #[cfg_attr(
         not(target_family = "wasm"),

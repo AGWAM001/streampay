@@ -11,7 +11,8 @@ export type StreamEventType =
   | "created"     // New stream created
   | "topped_up"   // Additional funds deposited into stream
   | "paused"      // Stream was paused
-  | "resumed";    // Stream was resumed
+  | "resumed"     // Stream was resumed
+  | "payroll_funding_shortfall"; // Payroll funding below cumulative requirement (#857)
 
 export type NotificationDigestOption = "instant" | "hourly_digest" | "daily_digest";
 

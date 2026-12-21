@@ -2,10 +2,13 @@
  * Worker thread for a single plugin invocation (issue #580).
  *
  * This file is the worker entry point: the host (`host.ts`) spawns it once
- * per invocation with the plugin bytes and the input JSON in `workerData`,
- * and the worker posts exactly one message back — the transformed JSON, a
- * drop, or an error string. It never touches the network, the filesystem,
- * or any host state; the WASM module it instantiates has no imports, so
+ * per invocation with the plugin bytes and the input JSON in `workerData`.
+ * The worker first posts a `ready` message — the host starts the plugin's
+ * wall-clock budget there, so Node worker spawn/module-load time (hundreds
+ * of ms cold) is not charged against the plugin — then exactly one result
+ * message: the transformed JSON, a drop, or an error string. It never
+ * touches the network, the filesystem, or any host state; the WASM module
+ * it instantiates has no imports, so
  * the only code that runs is the plugin's own `transform`.
  *
  * A runaway plugin (infinite loop, unbounded memory growth) cannot be
@@ -23,6 +26,7 @@ export interface PluginWorkerData {
 }
 
 export type PluginWorkerResult =
+  | { ready: true }
   | { dropped: true }
   | { output: string }
   | { error: string };
@@ -32,6 +36,10 @@ const { bytes, input, maxMemoryPages } = workerData as PluginWorkerData;
 function reply(result: PluginWorkerResult): void {
   parentPort?.postMessage(result);
 }
+
+// Spawn and module load are done; instantiation + `transform` are what the
+// wall-clock budget measures, so signal readiness before either starts.
+reply({ ready: true });
 
 try {
   const module = new WebAssembly.Module(new Uint8Array(bytes) as BufferSource);

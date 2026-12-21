@@ -224,6 +224,34 @@ export interface MessageParams {
   "publicShare.contractMismatchBody": { linkNetwork: string };
   "publicShare.unavailableTitle": { id: StreamId };
   "publicShare.unavailableBody": { id: StreamId; network: string };
+  "batchForm.streamCount": { count: number };
+  "batchAction.selected": { count: number };
+  "batchAction.withdrawMax": { count: number };
+  "batchAction.cancel": { count: number };
+  "batchAction.pause": { count: number };
+  "batchAction.resume": { count: number };
+  "streamList.bulkPauseResume": { count: number };
+  "streamList.claimSelected": { count: number };
+  "streamList.claimCap": { count: number };
+  "streamList.selectStream": { id: StreamId };
+  "streamList.amountFor": { id: StreamId };
+  "bulkStatus.preview": { count: number };
+  "bulkStatus.progress": { done: number; total: number };
+  "bulkStatus.retryFailed": { count: number };
+  "offrampStatus.loadError": { error: string };
+  "offrampStatus.viaTransaction": { domain: string; id: string };
+  "cashOut.amountHint": { code: string };
+  "pathPayment.useAvailable": { amount: string };
+  "payrollCalendar.planError": { id: string };
+  "payrollCalendar.upcoming": { name: string; timeZone: string };
+  "payrollCalendar.reminder": { message: string };
+  "payrollCalendar.draftRuns": { count: number };
+  "payrollCalendar.lineCount": { count: number };
+  "payrollCalendar.assetTotal": { asset: string; amount: string };
+  "payrollCalendar.nextEvent": { kind: string; time: string };
+  "payrollFunding.cumulative": { count: number };
+  "payrollFunding.shortfall": { amount: string };
+  "payrollFunding.runRequires": { run: string; required: string; cumulative: string };
 }
 
 export type ParamsOf<K extends MessageKey> = K extends keyof MessageParams
@@ -435,6 +463,34 @@ export const MESSAGE_SAMPLES: { [K in keyof MessageParams]: MessageParams[K] } =
   "publicShare.contractMismatchBody": { linkNetwork: "Testnet" },
   "publicShare.unavailableTitle": { id: "42" },
   "publicShare.unavailableBody": { id: "42", network: "Testnet" },
+  "batchForm.streamCount": {"count": 2},
+  "batchAction.selected": {"count": 2},
+  "batchAction.withdrawMax": {"count": 2},
+  "batchAction.cancel": {"count": 2},
+  "batchAction.pause": {"count": 2},
+  "batchAction.resume": {"count": 2},
+  "streamList.bulkPauseResume": {"count": 2},
+  "streamList.claimSelected": {"count": 2},
+  "streamList.claimCap": {"count": 25},
+  "streamList.selectStream": {"id": 42},
+  "streamList.amountFor": {"id": 42},
+  "bulkStatus.preview": {"count": 2},
+  "bulkStatus.progress": {"done": 1, "total": 3},
+  "bulkStatus.retryFailed": {"count": 2},
+  "offrampStatus.loadError": {"error": "indexer down"},
+  "offrampStatus.viaTransaction": {"domain": "anchor.example", "id": "tx-1"},
+  "cashOut.amountHint": {"code": "USDC"},
+  "pathPayment.useAvailable": {"amount": "10"},
+  "payrollCalendar.planError": {"id": "payroll-1"},
+  "payrollCalendar.upcoming": {"name": "Payroll", "timeZone": "Europe/Berlin"},
+  "payrollCalendar.reminder": {"message": "Cutoff soon"},
+  "payrollCalendar.draftRuns": {"count": 3},
+  "payrollCalendar.lineCount": {"count": 2},
+  "payrollCalendar.assetTotal": {"asset": "USDC", "amount": "1000"},
+  "payrollCalendar.nextEvent": {"kind": "draft", "time": "2026-01-01"},
+  "payrollFunding.cumulative": {"count": 2},
+  "payrollFunding.shortfall": {"amount": "100"},
+  "payrollFunding.runRequires": {"run": "run-1", "required": "100", "cumulative": "200"},
 };
 
 /** Every key, in catalog order. Used by the snapshot suite and the CI check. */

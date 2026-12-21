@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { isNativeXlm, type StreamView } from "@/lib/stellar";
 import { MAX_WITHDRAW_BATCH } from "@/lib/withdrawal";
+import { useT } from "@/lib/i18n/provider";
 import {
   decodeSelection,
   updateUrlSelection,
@@ -38,6 +39,7 @@ export default function StreamList({
    */
   onBulkStatusAction?: (ids: string[]) => void;
 }) {
+  const t = useT();
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<string[]>(() => {
     if (typeof window === "undefined") return [];
@@ -48,8 +50,7 @@ export default function StreamList({
   if (streams.length === 0) {
     return (
       <p className="muted">
-        No streams loaded yet. Create one above, fetch one by id, or use
-        &ldquo;Discover on-chain&rdquo; to scan the contract&apos;s address indexes.
+        {t("streamList.empty")}
       </p>
     );
   }
@@ -84,10 +85,10 @@ export default function StreamList({
             }}
             aria-label={`Open bulk pause or resume preview for the ${selected.length} selected stream(s)`}
           >
-            Bulk pause / resume ({selected.length})
+            {t("streamList.bulkPauseResume", { count: selected.length })}
           </button>
           <span className="muted">
-            Preview each stream&apos;s transition and choose a reason code before confirming.
+            {t("streamList.bulkPreviewNote")}
           </span>
         </div>
       )}
@@ -104,22 +105,22 @@ export default function StreamList({
             }}
             aria-label={`Claim the ${selected.length} selected stream(s) in one transaction`}
           >
-            Claim selected ({selected.length})
+            {t("streamList.claimSelected", { count: selected.length })}
           </button>
           <span className="muted">
-            Up to {MAX_WITHDRAW_BATCH} streams settle in one claim.
+            {t("streamList.claimCap", { count: MAX_WITHDRAW_BATCH })}
           </span>
         </div>
       )}
       <table>
         {/* Caption provides an accessible table summary (WCAG 1.3.1) */}
-        <caption className="sr-only">Your payment streams</caption>
+        <caption className="sr-only">{t("streamList.caption")}</caption>
         <thead>
           <tr>
             {selectable && (
               <th scope="col">
                 <label className="sr-only" htmlFor="stream-select-all">
-                  Select all streams
+                  {t("streamList.selectAll")}
                 </label>
                 <input
                   id="stream-select-all"
@@ -137,12 +138,12 @@ export default function StreamList({
               </th>
             )}
             <th scope="col">#</th>
-            <th scope="col">Token</th>
-            <th scope="col">Recipient</th>
-            <th scope="col">Deposit</th>
-            <th scope="col">Withdrawn</th>
-            <th scope="col">Status</th>
-            <th scope="col">Actions</th>
+            <th scope="col">{t("streamList.token")}</th>
+            <th scope="col">{t("streamList.recipient")}</th>
+            <th scope="col">{t("streamList.deposit")}</th>
+            <th scope="col">{t("streamList.withdrawn")}</th>
+            <th scope="col">{t("streamList.status")}</th>
+            <th scope="col">{t("streamList.actions")}</th>
           </tr>
         </thead>
         <tbody>
@@ -155,7 +156,7 @@ export default function StreamList({
                 {selectable && (
                   <td>
                     <label className="sr-only" htmlFor={`stream-select-${s.id}`}>
-                      Select stream #{s.id}
+                      {t("streamList.selectStream", { id: s.id })}
                     </label>
                     <input
                       id={`stream-select-${s.id}`}
@@ -199,13 +200,13 @@ export default function StreamList({
                     {/* Visible label is sr-only; the stream ID in aria-label
                         above gives context; placeholder text gives visual hint */}
                     <label htmlFor={amountInputId} className="sr-only">
-                      Amount for stream #{s.id} operations
+                      {t("streamList.amountFor", { id: s.id })}
                     </label>
                     <input
                       id={amountInputId}
                       type="number"
                       min="1"
-                      placeholder="amount"
+                      placeholder={t("streamList.amountPlaceholder")}
                       value={amounts[s.id] ?? ""}
                       onChange={(e) =>
                         setAmounts((prev) => ({
@@ -220,29 +221,29 @@ export default function StreamList({
                       onClick={() => onWithdraw(s.id, amounts[s.id] ?? "0")}
                       aria-label={`Withdraw from stream #${s.id}`}
                     >
-                      Withdraw
+                      {t("streamList.withdraw")}
                     </button>
                     <button
                       type="button"
                       onClick={() => onWithdrawMax(s.id)}
-                      title="Claim the entire accrued balance in one call"
+                      title={t("streamList.withdrawMaxTitle")}
                       aria-label={`Withdraw maximum from stream #${s.id}`}
                     >
-                      Max
+                      {t("streamList.max")}
                     </button>
                     <button
                       type="button"
                       onClick={() => onTopUp(s.id, amounts[s.id] ?? "0")}
                       aria-label={`Top up stream #${s.id}`}
                     >
-                      Top up
+                      {t("streamList.topUp")}
                     </button>
                     <button
                       type="button"
                       onClick={() => onCancel(s.id)}
                       aria-label={`Cancel stream #${s.id}`}
                     >
-                      Cancel
+                      {t("streamList.cancel")}
                     </button>
                     <button
                       type="button"

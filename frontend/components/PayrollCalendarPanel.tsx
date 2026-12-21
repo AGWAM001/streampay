@@ -34,6 +34,7 @@ import {
   type PayrollPeriod,
 } from "@/lib/payroll-calendar";
 import type { RosterEmployee } from "@/lib/payroll-roster";
+import { useT } from "@/lib/i18n/provider";
 
 export interface PayrollCalendarPanelProps {
   address?: string | null;
@@ -146,6 +147,7 @@ const STATE_LABEL: Record<string, string> = {
 export default function PayrollCalendarPanel({
   address, roster = [], now: nowProp, locale = "en", existingRuns, initialCalendars,
 }: PayrollCalendarPanelProps) {
+  const t = useT();
   const [now] = useState(() => nowProp ?? Math.floor(Date.now() / 1000));
   const [calendars, setCalendars] = useState<PayrollCalendar[]>(() => {
     if (initialCalendars) return initialCalendars;
@@ -232,24 +234,20 @@ export default function PayrollCalendarPanel({
 
   return (
     <div>
-      <h3>Payroll calendar (cutoffs, holidays, run scheduling)</h3>
+      <h3>{t("payrollCalendar.title")}</h3>
       <p className="muted">
-        Calendars carry an explicit IANA timezone — cutoffs never follow this
-        browser&apos;s zone. Draft runs are generated automatically at
-        cutoff-minus-lead from the saved roster; approval and signing stay
-        separate steps. Holidays are operator-maintained; no country calendar
-        is built in.
+        {t("payrollCalendar.intro")}
       </p>
 
       <div className="row">
         <label>
-          Calendar{" "}
+          {t("payrollCalendar.calendar")}{" "}
           <select
-            aria-label="Calendar"
+            aria-label={t("payrollCalendar.calendar")}
             value={selected?.id ?? ""}
             onChange={(e) => selectCalendar(e.target.value)}
           >
-            {calendars.length === 0 && <option value="">(none saved)</option>}
+            {calendars.length === 0 && <option value="">{t("payrollCalendar.noneSaved")}</option>}
             {calendars.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name ? `${c.name} (${c.id})` : c.id} — {c.frequency}, {c.timeZone}
@@ -257,81 +255,81 @@ export default function PayrollCalendarPanel({
             ))}
           </select>
         </label>
-        <button type="button" onClick={newCalendar}>New calendar</button>
+        <button type="button" onClick={newCalendar}>{t("payrollCalendar.new")}</button>
         <button type="button" onClick={removeCalendar} disabled={!selected}>
-          Delete calendar
+          {t("payrollCalendar.delete")}
         </button>
       </div>
 
       <div className="row">
-        <label>Id{" "}
+        <label>{t("payrollCalendar.id")}{" "}
           <input value={form.id} onChange={(e) => set({ id: e.target.value })} />
         </label>
-        <label>Name{" "}
+        <label>{t("payrollCalendar.name")}{" "}
           <input value={form.name} onChange={(e) => set({ name: e.target.value })} />
         </label>
         <label>
-          Frequency{" "}
+          {t("payrollCalendar.frequency")}{" "}
           <select
             value={form.frequency}
             onChange={(e) => set({ frequency: e.target.value as PayrollFrequency })}
           >
-            <option value="weekly">Weekly</option>
-            <option value="biweekly">Biweekly</option>
-            <option value="monthly">Monthly</option>
-            <option value="custom">Custom</option>
+            <option value="weekly">{t("payrollCalendar.weekly")}</option>
+            <option value="biweekly">{t("payrollCalendar.biweekly")}</option>
+            <option value="monthly">{t("payrollCalendar.monthly")}</option>
+            <option value="custom">{t("payrollCalendar.custom")}</option>
           </select>
         </label>
         {form.frequency === "custom" && (
-          <label>Period days{" "}
+          <label>{t("payrollCalendar.periodDays")}{" "}
             <input inputMode="numeric" value={form.customPeriodDays}
               onChange={(e) => set({ customPeriodDays: e.target.value })} />
           </label>
         )}
-        <label>Anchor date (period start){" "}
+        <label>{t("payrollCalendar.anchorDate")}{" "}
           <input type="date" value={form.anchorDate}
             onChange={(e) => set({ anchorDate: e.target.value })} />
         </label>
-        <label>IANA timezone{" "}
+        <label>{t("payrollCalendar.ianaTimezone")}{" "}
           <input value={form.timeZone} onChange={(e) => set({ timeZone: e.target.value })}
-            placeholder="Europe/Berlin" />
+            placeholder={t("payrollCalendar.timezonePlaceholder")} />
         </label>
       </div>
       <div className="row">
-        <label>Cutoff: business days before pay date{" "}
+        <label>{t("payrollCalendar.cutoffDays")}{" "}
           <input inputMode="numeric" value={form.cutoffDays}
             onChange={(e) => set({ cutoffDays: e.target.value })} />
         </label>
-        <label>Cutoff time (calendar zone){" "}
+        <label>{t("payrollCalendar.cutoffTime")}{" "}
           <input type="time" value={form.cutoffTime}
             onChange={(e) => set({ cutoffTime: e.target.value })} />
         </label>
-        <label>Pay date offset days from period end{" "}
+        <label>{t("payrollCalendar.payOffset")}{" "}
           <input inputMode="numeric" value={form.payDateOffsetDays}
             onChange={(e) => set({ payDateOffsetDays: e.target.value })} />
         </label>
-        <label>Pay time{" "}
+        <label>{t("payrollCalendar.payTime")}{" "}
           <input type="time" value={form.payTime}
             onChange={(e) => set({ payTime: e.target.value })} />
         </label>
         <label>
-          Holiday/weekend adjustment{" "}
+          {t("payrollCalendar.adjustment")}{" "}
           <select
             value={form.adjustment}
             onChange={(e) => set({ adjustment: e.target.value as BusinessDayAdjustment })}
           >
-            <option value="preceding">Preceding business day</option>
-            <option value="following">Following business day</option>
-            <option value="none">No adjustment</option>
+            <option value="preceding">{t("payrollCalendar.preceding")}</option>
+            <option value="following">{t("payrollCalendar.following")}</option>
+            <option value="none">{t("payrollCalendar.noAdjustment")}</option>
           </select>
         </label>
-        <label>Draft lead (business days before cutoff){" "}
+        <label>{t("payrollCalendar.draftLead")}{" "}
           <input inputMode="numeric" value={form.draftLeadDays}
             onChange={(e) => set({ draftLeadDays: e.target.value })} />
         </label>
       </div>
       <label htmlFor="payroll-holidays">
-        Holidays, one per line as YYYY-MM-DD[, name] (operator-maintained)
+        {t("payrollCalendar.holidaysLabel")}
       </label>
       <textarea id="payroll-holidays" value={form.holidaysText} rows={4}
         style={{ width: "100%" }}
@@ -341,7 +339,7 @@ export default function PayrollCalendarPanel({
         <p key={i} className="err" role="alert">{error}</p>
       ))}
       <div className="row">
-        <button type="button" onClick={saveCalendar}>Save calendar</button>
+        <button type="button" onClick={saveCalendar}>{t("payrollCalendar.save")}</button>
       </div>
       {message && <p role="status">{message}</p>}
 
@@ -356,8 +354,7 @@ export default function PayrollCalendarPanel({
       )}
       {selected && !plan && (
         <p className="err" role="alert">
-          Calendar {selected.id} could not be planned — check its holiday list
-          for a stretch with no business day.
+          {t("payrollCalendar.planError", { id: selected.id })}
         </p>
       )}
     </div>
@@ -373,6 +370,7 @@ function CalendarPlanView({
   locale: string;
   rosterCount: number;
 }) {
+  const t = useT();
   const fmtDate = (instant: number) =>
     new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: calendar.timeZone })
       .format(new Date(instant * 1000));
@@ -389,26 +387,24 @@ function CalendarPlanView({
   return (
     <div>
       <h4>
-        {calendar.name ?? calendar.id}: upcoming periods ({calendar.timeZone})
+        {t("payrollCalendar.upcoming", { name: calendar.name ?? calendar.id, timeZone: calendar.timeZone })}
       </h4>
       <p className="muted">
-        Run states assume no approval has been recorded for this calendar yet;
-        maker-checker approval happens in the approvals flow and feeds back as
-        the recorded state.
+        {t("payrollCalendar.runStateNote")}
       </p>
       {escalations.map((event) => (
         <p key={event.dedupeKey} className="err" role="alert">{event.message}</p>
       ))}
       {reminders.map((event) => (
-        <p key={event.dedupeKey} role="status">Reminder: {event.message}</p>
+        <p key={event.dedupeKey} role="status">{t("payrollCalendar.reminder", { message: event.message })}</p>
       ))}
       <ul>
         {plan.periods.map(({ period, state }) => (
           <li key={period.index}>
             <strong>{fmtDate(period.startInstant)} – {fmtDate(period.endInstant - 1)}</strong>{" "}
-            · cutoff {fmtDateTime(period.cutoffInstant)}
+            {t("payrollCalendar.cutoff")} {fmtDateTime(period.cutoffInstant)}
             {period.cutoffAdjusted ? " (adjusted off a non-business day)" : ""}
-            {" "}· pay date {fmtDate(period.payInstant)}
+            {" "}{t("payrollCalendar.payDate")} {fmtDate(period.payInstant)}
             {period.payDateAdjusted && period.payDateAdjustmentReason
               ? ` (adjusted: ${period.payDateAdjustmentReason})`
               : ""}
@@ -416,7 +412,7 @@ function CalendarPlanView({
               ? ` · holidays: ${period.holidaysInPeriod
                   .map((h) => (h.name ? `${h.date} ${h.name}` : h.date)).join(", ")}`
               : ""}
-            {" "}· run state: {STATE_LABEL[state] ?? state}
+            {" "}{t("payrollCalendar.runState")} {STATE_LABEL[state] ?? state}
           </li>
         ))}
       </ul>
@@ -425,26 +421,25 @@ function CalendarPlanView({
 
       {plan.draftsToGenerate.length > 0 && (
         <div>
-          <h4>Draft runs generated from the saved roster ({rosterCount} employee(s))</h4>
+          <h4>{t("payrollCalendar.draftRuns", { count: rosterCount })}</h4>
           {rosterCount === 0 && (
             <p className="muted">
-              No saved roster yet — import and approve a roster above and the
-              draft lines will be built from it.
+              {t("payrollCalendar.noRoster")}
             </p>
           )}
           <ul>
             {plan.draftsToGenerate.map((draft) => (
               <li key={draft.id}>
-                {draft.id}: {draft.lineItems.length} line(s)
-                {draft.totalsByAsset.map((t) => (
-                  <span key={t.assetId}>
-                    {" "}· {t.assetId} total {t.total.toString()} smallest units
+                {draft.id}: {t("payrollCalendar.lineCount", { count: draft.lineItems.length })}
+                {draft.totalsByAsset.map((total) => (
+                  <span key={total.assetId}>
+                    {" "}{t("payrollCalendar.assetTotal", { asset: total.assetId, amount: total.total.toString() })}
                   </span>
                 ))}
                 {draft.skippedEmployeeIds.length > 0
                   ? ` · skipped (not active this period): ${draft.skippedEmployeeIds.join(", ")}`
                   : ""}
-                {" "}— draft only; maker-checker approval and signing are separate.
+                {" "}{t("payrollCalendar.draftOnly")}
               </li>
             ))}
           </ul>
@@ -452,7 +447,7 @@ function CalendarPlanView({
       )}
       {plan.nextEvent && (
         <p className="muted">
-          Next automation event: {plan.nextEvent.kind} at {fmtDateTime(plan.nextEvent.dueAt)}.
+          {t("payrollCalendar.nextEvent", { kind: plan.nextEvent.kind, time: fmtDateTime(plan.nextEvent.dueAt) })}
         </p>
       )}
     </div>
@@ -466,6 +461,7 @@ function CalendarPlanView({
 function MonthView({
   calendar, now, locale,
 }: { calendar: PayrollCalendar; now: number; locale: string }) {
+  const t = useT();
   const today = civilDateInZone(now, calendar.timeZone);
   const monthStart = `${today.slice(0, 8)}01`;
   const nextMonth = addCalendarDays(monthStart, 32).slice(0, 8) + "01";
@@ -518,7 +514,7 @@ function MonthView({
                       {(marks.get(date) ?? []).map((label) => (
                         <div key={label} className="muted">{label}</div>
                       ))}
-                      {date === today && <div className="muted">today</div>}
+                      {date === today && <div className="muted">{t("payrollCalendar.today")}</div>}
                     </>
                   )}
                 </td>

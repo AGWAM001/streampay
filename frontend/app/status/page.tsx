@@ -110,7 +110,14 @@ export default async function StatusPage() {
         {TEXT.overallPrefix} {snapshot.overall}
       </h1>
       {snapshot.stale ? (
-        <p role="alert" className="mt-3 rounded border border-amber-500 p-3">
+        <p
+          role="alert"
+          className="mt-3 rounded border p-3"
+          style={{
+            borderColor: "var(--status-warning-border)",
+            background: "var(--status-warning-subtle)",
+          }}
+        >
           {TEXT.stalePrefix}{" "}
           <time dateTime={snapshot.lastSuccessfulAt}>{snapshot.lastSuccessfulAt}</time>
           {TEXT.staleSuffix}

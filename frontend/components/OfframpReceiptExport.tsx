@@ -21,6 +21,7 @@ import {
   type Sep24TransactionPayload,
 } from "@/lib/offramp/receipt";
 import { downloadReceiptBundle } from "@/lib/offramp/receipt-download";
+import { useT } from "@/lib/i18n/provider";
 
 export interface OfframpReceiptExportProps {
   /** Asset code shown in the receipt (e.g. "USDC"). */
@@ -54,6 +55,7 @@ export default function OfframpReceiptExport({
   sep24Transaction,
   terminalStatus,
 }: OfframpReceiptExportProps) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -108,39 +110,38 @@ export default function OfframpReceiptExport({
 
   return (
     <section className="card offramp-receipt-export" aria-labelledby="offramp-receipt-title">
-      <h2 id="offramp-receipt-title">Cash-out receipt</h2>
+      <h2 id="offramp-receipt-title">{t("offrampReceipt.title")}</h2>
 
       {(isError || isRefunded) && (
         <p className="err" role="alert">
-          This cash-out ended with status: <strong>{statusLabel}</strong>. The receipt
-          reflects the terminal state reported by the anchor.
+          {t("offrampReceipt.terminalBefore")} <strong>{statusLabel}</strong>{t("offrampReceipt.terminalAfter")}
         </p>
       )}
 
       <dl className="receipt-summary">
-        <dt>Status</dt>
+        <dt>{t("offrampReceipt.status")}</dt>
         <dd>{statusLabel}</dd>
 
-        <dt>Asset</dt>
+        <dt>{t("offrampReceipt.asset")}</dt>
         <dd>{asset}</dd>
 
-        <dt>Anchor</dt>
+        <dt>{t("offrampReceipt.anchor")}</dt>
         <dd>
           {anchor.name ?? "not reported by anchor"}
           {anchor.domain ? ` (${anchor.domain})` : ""}
         </dd>
 
-        <dt>SEP-24 transaction</dt>
+        <dt>{t("offrampReceipt.sep24Tx")}</dt>
         <dd>{sep24Transaction.id}</dd>
 
-        <dt>Amount out</dt>
+        <dt>{t("offrampReceipt.amountOut")}</dt>
         <dd>
           {sep24Transaction.amount_out
             ? `${sep24Transaction.amount_out} ${asset} (anchor-reported)`
             : "not reported by anchor"}
         </dd>
 
-        <dt>Fee</dt>
+        <dt>{t("offrampReceipt.fee")}</dt>
         <dd>
           {sep24Transaction.amount_fee
             ? `${sep24Transaction.amount_fee} ${asset} (anchor-reported)`
@@ -149,22 +150,22 @@ export default function OfframpReceiptExport({
 
         {sep24Transaction.quoted_amount_out && (
           <>
-            <dt>Quoted amount out</dt>
-            <dd>{sep24Transaction.quoted_amount_out} {asset} (anchor-reported)</dd>
+            <dt>{t("offrampReceipt.quotedAmountOut")}</dt>
+            <dd>{sep24Transaction.quoted_amount_out} {asset} {t("offrampReceipt.anchorReported")}</dd>
           </>
         )}
 
         {sep24Transaction.quoted_fee && (
           <>
-            <dt>Quoted fee</dt>
-            <dd>{sep24Transaction.quoted_fee} {asset} (anchor-reported)</dd>
+            <dt>{t("offrampReceipt.quotedFee")}</dt>
+            <dd>{sep24Transaction.quoted_fee} {asset} {t("offrampReceipt.anchorReported")}</dd>
           </>
         )}
 
-        <dt>Stream{withdrawals.length !== 1 ? "s" : ""}</dt>
+        <dt>{withdrawals.length !== 1 ? t("offrampReceipt.streams") : t("offrampReceipt.stream")}</dt>
         <dd>{withdrawals.map((w) => w.stream_id).join(", ")}</dd>
 
-        <dt>Withdrawal tx{withdrawals.length !== 1 ? "s" : ""}</dt>
+        <dt>{withdrawals.length !== 1 ? t("offrampReceipt.withdrawalTxs") : t("offrampReceipt.withdrawalTx")}</dt>
         <dd>
           {withdrawals.map((w) => (
             <div key={w.tx_hash}>
@@ -177,9 +178,7 @@ export default function OfframpReceiptExport({
       </dl>
 
       <p className="muted">
-        Amounts and fees are labelled as anchor-reported and may differ from the
-        stream withdrawal total. StreamPay does not custody fiat or KYC data;
-        this receipt records only what the anchor reported.
+        {t("offrampReceipt.note")}
       </p>
 
       <div className="row" style={{ flexWrap: "wrap", gap: "0.5rem" }}>
@@ -192,7 +191,7 @@ export default function OfframpReceiptExport({
           {busy ? "Preparing…" : "Download receipt (JSON)"}
         </button>
         <button type="button" onClick={handlePrint} className="secondary">
-          Print / save as PDF
+          {t("offrampReceipt.print")}
         </button>
       </div>
 

@@ -36,6 +36,7 @@ import TelemetrySettingsPage from "@/app/settings/telemetry/page";
 import WebhooksSettingsPage from "@/app/settings/webhooks/page";
 import CalendarSettingsPage from "@/app/settings/calendar/page";
 import CashOutSettingsPage from "@/app/settings/cash-out/page";
+import SalaryBandsSettingsPage from "@/app/settings/salary-bands/page";
 import SimulatorPage from "@/app/simulator/page";
 import StreamPage from "@/app/stream/[id]/page";
 import TxBuilderPage from "@/app/tx-builder/page";
@@ -473,6 +474,12 @@ describe("real-route WCAG 2.2 AA gate (#842)", () => {
     await renderPage(<CashOutSettingsPage />);
     expect(container.querySelector("h1")?.textContent).toBeTruthy();
     await expectNoAxeViolations("/settings/cash-out");
+  });
+
+  it("/settings/salary-bands renders the real page with no axe violations", async () => {
+    await renderPage(<SalaryBandsSettingsPage />);
+    expect(container.querySelector("h1")?.textContent).toBeTruthy();
+    await expectNoAxeViolations("/settings/salary-bands");
   });
 
   it("/simulator renders the real page with no axe violations", async () => {

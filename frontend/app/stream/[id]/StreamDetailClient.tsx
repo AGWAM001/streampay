@@ -897,15 +897,14 @@ export default function StreamDetailClient() {
           download/print a redacted proof bundle. */}
       {isRecipient && address && (
         <section className="card">
-          <h2>Cash-out receipt</h2>
+          <h2>{t("streamDetail.receiptTitle")}</h2>
           <p className="muted">
-            If you completed a SEP-24 cash-out from this stream, enter the anchor
-            transaction ID to download or print a proof bundle.
+            {t("streamDetail.receiptIntro")}
           </p>
           <div className="row">
             <input
               type="text"
-              placeholder="SEP-24 transaction ID"
+              placeholder={t("streamDetail.receiptTxPlaceholder")}
               value={receiptTxId}
               onChange={(e) => {
                 setReceiptTxId(e.target.value);

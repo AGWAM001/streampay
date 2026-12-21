@@ -12,12 +12,21 @@ use streampay_types::{PendingRateChange, RATE_PROPOSAL_TTL_SECONDS};
 const TTL_THRESHOLD_LEDGERS: u32 = 200_000;
 const TTL_EXTEND_LEDGERS: u32 = 500_000;
 
-/// Keys under which the admin contract stores rate proposals (instance
-/// storage; proposals are per stream).
+#[cfg_attr(
+    not(target_family = "wasm"),
+    doc = " Keys under which the admin contract stores rate proposals (instance"
+)]
+#[cfg_attr(
+    not(target_family = "wasm"),
+    doc = " storage; proposals are per stream)."
+)]
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RateDataKey {
-    /// The pending proposal for a stream, if any.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " The pending proposal for a stream, if any."
+    )]
     PendingRateChange(u64),
 }
 

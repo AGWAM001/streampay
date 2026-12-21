@@ -26,6 +26,7 @@ import {
   type FundingRun,
 } from "@/lib/payroll/funding-check";
 import type { FundingAlertNotification } from "@/lib/notifications/funding-alerts";
+import { useT } from "@/lib/i18n/provider";
 
 const ALERT_STATE_PREFIX = "streampay.payroll-funding-alerts.v1";
 const EMPTY_ROSTER: RosterEmployee[] = [];
@@ -109,6 +110,7 @@ export default function PayrollFundingPanel({
   now: fixedNow,
   storage,
 }: PayrollFundingPanelProps) {
+  const t = useT();
   const [result, setResult] = useState<FundingCheckResult | null>(null);
   const [checking, setChecking] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -212,10 +214,10 @@ export default function PayrollFundingPanel({
 
   return (
     <section aria-labelledby="payroll-funding-heading">
-      <h3 id="payroll-funding-heading">Payroll funding check</h3>
+      <h3 id="payroll-funding-heading">{t("payrollFunding.title")}</h3>
       <p className="muted">{AVAILABLE_DEFINITION}</p>
       {!address && (
-        <p className="muted">Connect a wallet to read funding balances.</p>
+        <p className="muted">{t("payrollFunding.connect")}</p>
       )}
       {address && (
         <div className="row">
@@ -228,31 +230,30 @@ export default function PayrollFundingPanel({
           </button>
           {result && (
             <span className="muted" data-testid="funding-check-timestamp">
-              Checked at {new Date(result.checkedAt * 1000).toISOString()}
+              {t("payrollFunding.checkedAt")} {new Date(result.checkedAt * 1000).toISOString()}
               {stale ? " (stale — re-check recommended)" : ""}
             </span>
           )}
         </div>
       )}
-      {checking && <p className="muted">Checking funding balances…</p>}
+      {checking && <p className="muted">{t("payrollFunding.checkingBalances")}</p>}
       {address && !checking && !hasRequirements && (
-        <p className="muted">No upcoming or pending runs with asset requirements.</p>
+        <p className="muted">{t("payrollFunding.noRuns")}</p>
       )}
       {result && hasRequirements && result.assets.length > 0 && (
         <>
           <p className="muted">
-            Cumulative requirement across {totalRuns} upcoming/pending run
-            {totalRuns === 1 ? "" : "s"} on account <code>{result.fundingAccount}</code>.
+            {t("payrollFunding.cumulative", { count: totalRuns })} <code>{result.fundingAccount}</code>.
           </p>
           <table>
-            <caption className="sr-only">Payroll funding by asset</caption>
+            <caption className="sr-only">{t("payrollFunding.caption")}</caption>
             <thead>
               <tr>
-                <th scope="col">Asset</th>
-                <th scope="col">Required (cumulative)</th>
-                <th scope="col">Available</th>
-                <th scope="col">Status</th>
-                <th scope="col">Details</th>
+                <th scope="col">{t("payrollFunding.asset")}</th>
+                <th scope="col">{t("payrollFunding.required")}</th>
+                <th scope="col">{t("payrollFunding.available")}</th>
+                <th scope="col">{t("payrollFunding.status")}</th>
+                <th scope="col">{t("payrollFunding.details")}</th>
               </tr>
             </thead>
             <tbody>
@@ -265,15 +266,15 @@ export default function PayrollFundingPanel({
                   </td>
                   <td>
                     {asset.state === "funded" && (
-                      <span className="status-badge status-active">Funded</span>
+                      <span className="status-badge status-active">{t("payrollFunding.funded")}</span>
                     )}
                     {asset.state === "shortfall" && (
                       <span className="status-badge status-failed">
-                        Shortfall: {asset.shortfall?.toString()} missing
+                        {t("payrollFunding.shortfall", { amount: asset.shortfall?.toString() ?? "" })}
                       </span>
                     )}
                     {asset.state === "unknown" && (
-                      <span className="status-badge status-paused">Unknown</span>
+                      <span className="status-badge status-paused">{t("payrollFunding.unknown")}</span>
                     )}
                   </td>
                   <td>
@@ -282,8 +283,7 @@ export default function PayrollFundingPanel({
                       <ul>
                         {asset.runs.map((usage) => (
                           <li key={usage.runId}>
-                            {usage.runId}: requires {usage.required.toString()} (cumulative{" "}
-                            {usage.cumulativeRequired.toString()})
+                            {t("payrollFunding.runRequires", { run: usage.runId, required: usage.required.toString(), cumulative: usage.cumulativeRequired.toString() })}
                             {usage.shortfall !== null && usage.shortfall > 0n
                               ? `, adds ${usage.shortfall.toString()} shortfall`
                               : ""}

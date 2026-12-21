@@ -4,13 +4,26 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
   PAY_PERIODS,
-  PERIOD_LABELS,
   validateSalaryBand,
   type PayPeriod,
   type SalaryBand,
 } from "@/lib/stream-validation";
 import { createBandId, upsertBand, removeBand } from "@/lib/payroll/bands";
 import { loadSalaryBands, saveSalaryBands } from "@/lib/payroll/storage";
+import { useT } from "@/lib/i18n/provider";
+
+const PERIOD_KEYS: Record<
+  PayPeriod,
+  | "salaryBands.period.per_second"
+  | "salaryBands.period.hourly"
+  | "salaryBands.period.weekly"
+  | "salaryBands.period.monthly"
+> = {
+  per_second: "salaryBands.period.per_second",
+  hourly: "salaryBands.period.hourly",
+  weekly: "salaryBands.period.weekly",
+  monthly: "salaryBands.period.monthly",
+};
 
 const EMPTY_FORM = {
   role: "",
@@ -26,6 +39,7 @@ const EMPTY_FORM = {
  * read them. If no bands are configured, no warnings appear anywhere.
  */
 export default function SalaryBandsSettingsPage() {
+  const t = useT();
   const [bands, setBands] = useState<SalaryBand[]>([]);
   const [form, setForm] = useState(EMPTY_FORM);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -88,39 +102,30 @@ export default function SalaryBandsSettingsPage() {
     <main className="wrap">
       <p>
         <Link href="/" style={{ color: "var(--accent2)" }}>
-          // i18n-ignore: salary-band guardrail UI
-          ← Dashboard
+          {t("salaryBands.back")}
         </Link>
       </p>
-      // i18n-ignore: salary-band guardrail UI
-      <h1>Salary bands</h1>
+      <h1>{t("salaryBands.title")}</h1>
       <p className="muted">
-        // i18n-ignore: salary-band guardrail UI
-        Optional guardrails against mistyped rates. Bands are stored in this
-        browser only (off-chain) and produce warnings, never hard blocks. No
-        bands configured means no warnings. This is not a contract policy and
-        no price conversion is applied.
+        {t("salaryBands.intro")}
       </p>
 
       <section className="card">
-        <h2>{editingId ? "Edit band" : "Add band"}</h2>
+        <h2>{editingId ? t("salaryBands.editBand") : t("salaryBands.addBand")}</h2>
         <form onSubmit={handleSubmit} noValidate>
           <div className="row">
             <div>
-              // i18n-ignore: salary-band guardrail UI
-              <label htmlFor="band-role">Role / team label</label>
+              <label htmlFor="band-role">{t("salaryBands.roleTeamLabel")}</label>
               <input
                 id="band-role"
                 type="text"
                 value={form.role}
                 onChange={(e) => setForm({ ...form, role: e.target.value })}
-                // i18n-ignore: salary-band guardrail UI
-                placeholder="Engineer"
+                placeholder={t("salaryBands.rolePlaceholder")}
               />
             </div>
             <div>
-              // i18n-ignore: salary-band guardrail UI
-              <label htmlFor="band-asset">Asset</label>
+              <label htmlFor="band-asset">{t("salaryBands.asset")}</label>
               <input
                 id="band-asset"
                 type="text"
@@ -130,8 +135,7 @@ export default function SalaryBandsSettingsPage() {
               />
             </div>
             <div>
-              // i18n-ignore: salary-band guardrail UI
-              <label htmlFor="band-period">Period</label>
+              <label htmlFor="band-period">{t("salaryBands.period")}</label>
               <select
                 id="band-period"
                 value={form.period}
@@ -141,7 +145,7 @@ export default function SalaryBandsSettingsPage() {
               >
                 {PAY_PERIODS.map((period) => (
                   <option key={period} value={period}>
-                    {PERIOD_LABELS[period]}
+                    {t(PERIOD_KEYS[period])}
                   </option>
                 ))}
               </select>
@@ -149,8 +153,7 @@ export default function SalaryBandsSettingsPage() {
           </div>
           <div className="row">
             <div>
-              // i18n-ignore: salary-band guardrail UI
-              <label htmlFor="band-min">Minimum per period</label>
+              <label htmlFor="band-min">{t("salaryBands.minPerPeriod")}</label>
               <input
                 id="band-min"
                 type="text"
@@ -161,8 +164,7 @@ export default function SalaryBandsSettingsPage() {
               />
             </div>
             <div>
-              // i18n-ignore: salary-band guardrail UI
-              <label htmlFor="band-max">Maximum per period</label>
+              <label htmlFor="band-max">{t("salaryBands.maxPerPeriod")}</label>
               <input
                 id="band-max"
                 type="text"
@@ -174,12 +176,7 @@ export default function SalaryBandsSettingsPage() {
             </div>
           </div>
           <p className="muted" style={{ fontSize: "0.85rem" }}>
-            // i18n-ignore: salary-band guardrail UI
-            Period lengths used when comparing a per-second stream rate:
-            hourly = 1 hour (3,600 s), weekly = 7 days (604,800 s), monthly = 30
-            days (2,592,000 s). If several bands match the same role and asset,
-            the band with the highest minimum (then highest maximum, then
-            smallest id) takes precedence.
+            {t("salaryBands.periodLengths")}
           </p>
           {error && (
             <p role="alert" className="err">
@@ -187,7 +184,7 @@ export default function SalaryBandsSettingsPage() {
             </p>
           )}
           <div className="row">
-            <button type="submit">{editingId ? "Save band" : "Add band"}</button>
+            <button type="submit">{editingId ? t("salaryBands.saveBand") : t("salaryBands.addBand")}</button>
             {editingId && (
               <button
                 type="button"
@@ -197,8 +194,7 @@ export default function SalaryBandsSettingsPage() {
                   setError("");
                 }}
               >
-                // i18n-ignore: salary-band guardrail UI
-                Cancel edit
+                {t("salaryBands.cancelEdit")}
               </button>
             )}
           </div>
@@ -206,28 +202,20 @@ export default function SalaryBandsSettingsPage() {
       </section>
 
       <section className="card">
-        // i18n-ignore: salary-band guardrail UI
-        <h2>Configured bands</h2>
+        <h2>{t("salaryBands.configured")}</h2>
         {bands.length === 0 ? (
-          // i18n-ignore: salary-band guardrail UI
-          <p className="muted">No salary bands configured. No warnings will be shown.</p>
+          <p className="muted">{t("salaryBands.none")}</p>
         ) : (
           <div style={{ overflowX: "auto" }}>
             <table>
               <thead>
                 <tr>
-                  // i18n-ignore: salary-band guardrail UI
-                  <th>Role / team</th>
-                  // i18n-ignore: salary-band guardrail UI
-                  <th>Asset</th>
-                  // i18n-ignore: salary-band guardrail UI
-                  <th>Period</th>
-                  // i18n-ignore: salary-band guardrail UI
-                  <th>Min</th>
-                  // i18n-ignore: salary-band guardrail UI
-                  <th>Max</th>
-                  // i18n-ignore: salary-band guardrail UI
-                  <th>Actions</th>
+                  <th>{t("salaryBands.roleTeam")}</th>
+                  <th>{t("salaryBands.asset")}</th>
+                  <th>{t("salaryBands.period")}</th>
+                  <th>{t("salaryBands.min")}</th>
+                  <th>{t("salaryBands.max")}</th>
+                  <th>{t("salaryBands.actions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -235,17 +223,15 @@ export default function SalaryBandsSettingsPage() {
                   <tr key={band.id}>
                     <td>{band.role}</td>
                     <td>{band.asset}</td>
-                    <td>{PERIOD_LABELS[band.period]}</td>
+                    <td>{t(PERIOD_KEYS[band.period])}</td>
                     <td className="mono">{band.min}</td>
                     <td className="mono">{band.max}</td>
                     <td style={{ display: "flex", gap: "8px" }}>
                       <button type="button" onClick={() => startEdit(band)}>
-                        // i18n-ignore: salary-band guardrail UI
-                        Edit
+                        {t("salaryBands.edit")}
                       </button>
                       <button type="button" onClick={() => handleDelete(band.id)}>
-                        // i18n-ignore: salary-band guardrail UI
-                        Delete
+                        {t("salaryBands.delete")}
                       </button>
                     </td>
                   </tr>

@@ -1827,7 +1827,7 @@ input[type="radio"] {
 
 .offramp-receipt-export .receipt-summary dt {
   font-weight: 600;
-  color: var(--muted, #666);
+  color: var(--foreground-muted);
 }
 
 .offramp-receipt-export .receipt-summary dd {
@@ -1873,7 +1873,7 @@ input[type="radio"] {
 
   .offramp-receipt-export {
     page-break-inside: avoid;
-    border: 1px solid #ccc;
+    border: 1px solid var(--border-default);
     padding: 24px;
     font-size: 11pt;
   }
@@ -1901,8 +1901,8 @@ input[type="radio"] {
   /* Terminal-state alert (refunded / error) must print. */
   .offramp-receipt-export [role="alert"] {
     display: block !important;
-    color: #000 !important;
-    border: 1px solid #999;
+    color: var(--foreground-default) !important;
+    border: 1px solid var(--border-strong);
     padding: 6px 10px;
     margin-bottom: 8px;
     font-weight: 600;

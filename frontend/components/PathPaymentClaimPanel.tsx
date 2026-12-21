@@ -20,6 +20,7 @@
  *   leaves the withdrawn funds in the source asset.
  */
 import { useId, useMemo, useRef, useState } from "react";
+import { useT } from "@/lib/i18n/provider";
 import type { HorizonPathClient } from "@/lib/horizon-paths";
 import {
   buildChangeTrustTransaction,
@@ -74,6 +75,7 @@ export default function PathPaymentClaimPanel({
   suggestedAmountStroops,
   client: clientProp,
 }: PathPaymentClaimPanelProps) {
+  const t = useT();
   const idPrefix = useId();
   const [sourceNative, setSourceNative] = useState(Boolean(sourceHint?.native));
   const [sourceCode, setSourceCode] = useState(sourceHint?.code ?? "");
@@ -262,6 +264,7 @@ export default function PathPaymentClaimPanel({
         account: { source: address, sequence: account.sequence },
         networkPassphrase,
       });
+      // @signing-scope purpose=path-payment-conversion domain=none contract=none amount=bounds.destMin-or-sendMax expiry=tx-timeout-180s replay=account-sequence
       const signedXdr = await signTransaction(tx.toXDR());
       const hash = await client.submitSignedTransaction(signedXdr, networkPassphrase);
       setStatus(
@@ -291,6 +294,7 @@ export default function PathPaymentClaimPanel({
         account: { source: address, sequence: account.sequence },
         networkPassphrase,
       });
+      // @signing-scope purpose=destination-trustline domain=none contract=none amount=none expiry=tx-timeout-180s replay=account-sequence
       const signedXdr = await signTransaction(tx.toXDR());
       const hash = await client.submitSignedTransaction(signedXdr, networkPassphrase);
       setStatus(
@@ -308,14 +312,9 @@ export default function PathPaymentClaimPanel({
 
   return (
     <section className="card" aria-labelledby={`${idPrefix}-heading`}>
-      <h2 id={`${idPrefix}-heading`}>Convert withdrawn funds (optional)</h2>
+      <h2 id={`${idPrefix}-heading`}>{t("pathPayment.title")}</h2>
       <p className="muted">
-        Route withdrawn funds through the Stellar DEX into an asset you choose,
-        with a separate transaction you sign yourself. The StreamPay contracts
-        never custody the conversion or pick the path. If conversion fails,
-        your funds stay in the source asset — nothing is partially converted.
-        Assets are identified by code <em>and</em> issuer; check both, because
-        anyone can issue a look-alike code.
+        {t("pathPayment.introBefore")} <em>{t("pathPayment.introEmphasis")}</em>{" "}{t("pathPayment.introAfter")}
       </p>
 
       {status && (
@@ -335,7 +334,7 @@ export default function PathPaymentClaimPanel({
       )}
 
       <fieldset>
-        <legend>Source asset (what you withdrew)</legend>
+        <legend>{t("pathPayment.sourceAsset")}</legend>
         <label>
           <input
             type="checkbox"
@@ -345,14 +344,14 @@ export default function PathPaymentClaimPanel({
               invalidate();
             }}
           />{" "}
-          Native XLM
+          {t("pathPayment.nativeXlm")}
         </label>
         {!sourceNative && (
           <div className="row">
             <label>
-              Code{" "}
+              {t("pathPayment.code")}{" "}
               <input
-                aria-label="Source asset code"
+                aria-label={t("pathPayment.sourceCodeAria")}
                 value={sourceCode}
                 onChange={(event) => {
                   setSourceCode(event.target.value);
@@ -362,16 +361,16 @@ export default function PathPaymentClaimPanel({
               />
             </label>
             <label>
-              Issuer{" "}
+              {t("pathPayment.issuer")}{" "}
               <input
-                aria-label="Source asset issuer"
+                aria-label={t("pathPayment.sourceIssuerAria")}
                 className="mono"
                 value={sourceIssuer}
                 onChange={(event) => {
                   setSourceIssuer(event.target.value);
                   invalidate();
                 }}
-                placeholder="G…"
+                placeholder={t("pathPayment.issuerPlaceholder")}
               />
             </label>
           </div>
@@ -379,7 +378,7 @@ export default function PathPaymentClaimPanel({
       </fieldset>
 
       <fieldset>
-        <legend>Destination asset (what you want to hold)</legend>
+        <legend>{t("pathPayment.destAsset")}</legend>
         <label>
           <input
             type="checkbox"
@@ -389,14 +388,14 @@ export default function PathPaymentClaimPanel({
               invalidate();
             }}
           />{" "}
-          Native XLM
+          {t("pathPayment.nativeXlm")}
         </label>
         {!destNative && (
           <div className="row">
             <label>
-              Code{" "}
+              {t("pathPayment.code")}{" "}
               <input
-                aria-label="Destination asset code"
+                aria-label={t("pathPayment.destCodeAria")}
                 value={destCode}
                 onChange={(event) => {
                   setDestCode(event.target.value);
@@ -406,16 +405,16 @@ export default function PathPaymentClaimPanel({
               />
             </label>
             <label>
-              Issuer{" "}
+              {t("pathPayment.issuer")}{" "}
               <input
-                aria-label="Destination asset issuer"
+                aria-label={t("pathPayment.destIssuerAria")}
                 className="mono"
                 value={destIssuer}
                 onChange={(event) => {
                   setDestIssuer(event.target.value);
                   invalidate();
                 }}
-                placeholder="G…"
+                placeholder={t("pathPayment.issuerPlaceholder")}
               />
             </label>
           </div>
@@ -423,7 +422,7 @@ export default function PathPaymentClaimPanel({
       </fieldset>
 
       <fieldset>
-        <legend>Conversion mode</legend>
+        <legend>{t("pathPayment.mode")}</legend>
         <label>
           <input
             type="radio"
@@ -434,7 +433,7 @@ export default function PathPaymentClaimPanel({
               invalidate();
             }}
           />{" "}
-          Strict-send: spend an exact amount, receive at least a minimum
+          {t("pathPayment.strictSend")}
         </label>
         <label>
           <input
@@ -446,7 +445,7 @@ export default function PathPaymentClaimPanel({
               invalidate();
             }}
           />{" "}
-          Strict-receive: receive an exact amount, spend at most a maximum
+          {t("pathPayment.strictReceive")}
         </label>
       </fieldset>
 
@@ -454,7 +453,7 @@ export default function PathPaymentClaimPanel({
         <label>
           {mode === "strict-send" ? "Amount to convert" : "Amount to receive"}{" "}
           <input
-            aria-label="Conversion amount"
+            aria-label={t("pathPayment.amountAria")}
             inputMode="decimal"
             value={amountText}
             onChange={(event) => {
@@ -474,13 +473,13 @@ export default function PathPaymentClaimPanel({
                 invalidate();
               }}
             >
-              Use available ({formatStellarAmount(suggestedAmountStroops)})
+              {t("pathPayment.useAvailable", { amount: formatStellarAmount(suggestedAmountStroops) })}
             </button>
           )}
         <label>
-          Slippage tolerance %{" "}
+          {t("pathPayment.slippage")}{" "}
           <input
-            aria-label="Slippage tolerance percent"
+            aria-label={t("pathPayment.slippageAria")}
             inputMode="decimal"
             value={toleranceText}
             onChange={(event) => {
@@ -506,14 +505,14 @@ export default function PathPaymentClaimPanel({
           />
         </label>
         <button type="button" disabled={busy} onClick={() => void findPath()}>
-          Find conversion path
+          {t("pathPayment.findPath")}
         </button>
       </div>
 
       {quote && (
-        <div aria-label="Conversion preview">
-          <h3>Preview — review before signing</h3>
-          <ol aria-label="Conversion hops">
+        <div aria-label={t("pathPayment.previewAria")}>
+          <h3>{t("pathPayment.previewTitle")}</h3>
+          <ol aria-label={t("pathPayment.hopsAria")}>
             {hopsOf(quote).map((hop, index) => (
               <li key={`${index}-${formatAssetRef(hop)}`} className="mono">
                 {formatAssetRef(hop)}
@@ -521,18 +520,18 @@ export default function PathPaymentClaimPanel({
             ))}
           </ol>
           <p>
-            Spend{" "}
+            {t("pathPayment.spend")}{" "}
             <strong>
               {formatStellarAmount(quote.sourceAmount)} {formatAssetRef(quote.sourceAsset)}
             </strong>{" "}
-            → expected to receive{" "}
+            {t("pathPayment.expectedReceive")}{" "}
             <strong>
               {formatStellarAmount(quote.destAmount)} {formatAssetRef(quote.destAsset)}
             </strong>
             .
           </p>
           <p>
-            Estimated price impact:{" "}
+            {t("pathPayment.priceImpact")}{" "}
             {quote.priceImpactBps === null
               ? "unknown (no probe quote available)"
               : formatBps(quote.priceImpactBps)}
@@ -542,7 +541,7 @@ export default function PathPaymentClaimPanel({
               ? `Minimum to receive (${formatAssetRef(quote.destAsset)})`
               : `Maximum to spend (${formatAssetRef(quote.sourceAsset)})`}{" "}
             <input
-              aria-label="Conversion bound"
+              aria-label={t("pathPayment.boundAria")}
               inputMode="decimal"
               value={boundText}
               onChange={(event) => setBoundText(event.target.value)}
@@ -553,7 +552,7 @@ export default function PathPaymentClaimPanel({
               {boundError}
             </p>
           )}
-          <ul aria-label="Trustline checks">
+          <ul aria-label={t("pathPayment.trustlineChecksAria")}>
             {checks.map((check) => (
               <li key={`${check.role}-${formatAssetRef(check.asset)}`}>
                 <span className="mono">{formatAssetRef(check.asset)}</span> ({check.role}
@@ -563,7 +562,7 @@ export default function PathPaymentClaimPanel({
           </ul>
           {missingDestTrustline && (
             <button type="button" disabled={busy} onClick={() => void addTrustline()}>
-              Add destination trustline
+              {t("pathPayment.addTrustline")}
             </button>
           )}{" "}
           <button
@@ -571,13 +570,10 @@ export default function PathPaymentClaimPanel({
             disabled={busy || boundError !== "" || blockers.length > 0}
             onClick={() => void signConversion()}
           >
-            Sign conversion
+            {t("pathPayment.sign")}
           </button>
           <p className="muted">
-            Signing re-checks the path first; if it changed, you will see a new
-            preview instead of signing a different route. The bound above is
-            enforced by the ledger: outside it, the conversion fails and your
-            funds remain in the source asset.
+            {t("pathPayment.signNote")}
           </p>
         </div>
       )}

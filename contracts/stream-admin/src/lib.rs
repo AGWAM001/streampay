@@ -121,11 +121,11 @@ mod sponsor_test;
 #[cfg(test)]
 mod template_migration_test;
 mod template_registry_test;
+mod ttl_test;
 #[cfg(test)]
 mod upgrade_rehearsal_test;
 #[cfg(test)]
 mod vesting_test;
-mod ttl_test;
 
 #[cfg(test)]
 mod withdraw_many_test;
@@ -133,13 +133,22 @@ mod withdraw_many_test;
 pub use events::{StreamsCreated, TemplateApproved, TemplateInstantiated};
 pub use governance::{GovernanceAction, Proposal};
 
-/// Storage keys for the admin contract's own instance storage.
+#[cfg_attr(
+    not(target_family = "wasm"),
+    doc = " Storage keys for the admin contract's own instance storage."
+)]
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AdminDataKey {
-    /// Address of the core (`streaming-payments`) contract.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Address of the core (`streaming-payments`) contract."
+    )]
     CoreContract,
-    /// Address that may bootstrap governance (the core's governor).
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Address that may bootstrap governance (the core's governor)."
+    )]
     Governor,
 }
 
@@ -491,8 +500,14 @@ pub struct StreamAdmin;
 
 #[contractimpl]
 impl StreamAdmin {
-    /// Deploys the admin contract, bound to the core contract and the
-    /// governor that bootstraps governance. The constructor runs once.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Deploys the admin contract, bound to the core contract and the"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " governor that bootstraps governance. The constructor runs once."
+    )]
     pub fn __constructor(env: Env, core: Address, governor: Address) {
         env.storage()
             .instance()
@@ -506,7 +521,10 @@ impl StreamAdmin {
         );
     }
 
-    /// The core contract address this admin contract governs.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " The core contract address this admin contract governs."
+    )]
     pub fn core_contract(env: Env) -> Address {
         env.storage()
             .instance()
@@ -514,7 +532,10 @@ impl StreamAdmin {
             .unwrap()
     }
 
-    /// The governor that may bootstrap governance.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " The governor that may bootstrap governance."
+    )]
     pub fn governor(env: Env) -> Address {
         env.storage()
             .instance()
@@ -1108,16 +1129,46 @@ impl StreamAdmin {
         schedule::sender_intents(&env, &sender, offset, limit)
     }
 
-    /// Imports a pre-split scheduled intent from core storage (issue
-    /// #441 migration). Governor-only. The intent record is consumed
-    /// from the core contract — the escrow itself never moves, it stays
-    /// in core where `execute_scheduled` / `cancel_scheduled` already
-    /// expect it — so an import cannot fabricate escrow or be replayed:
-    /// the core record is deleted as it is handed over, and only
-    /// `Pending` intents are importable. Import every legacy intent
-    /// before scheduling new ones on this contract: ids are preserved,
-    /// and an id already present here is rejected (the core record is
-    /// left untouched in that case, so nothing is stranded by trying).
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Imports a pre-split scheduled intent from core storage (issue"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " #441 migration). Governor-only. The intent record is consumed"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " from the core contract — the escrow itself never moves, it stays"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " in core where `execute_scheduled` / `cancel_scheduled` already"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " expect it — so an import cannot fabricate escrow or be replayed:"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " the core record is deleted as it is handed over, and only"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " `Pending` intents are importable. Import every legacy intent"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " before scheduling new ones on this contract: ids are preserved,"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " and an id already present here is rejected (the core record is"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " left untouched in that case, so nothing is stranded by trying)."
+    )]
     pub fn import_legacy_intent(
         env: Env,
         caller: Address,
@@ -1271,11 +1322,26 @@ impl StreamAdmin {
     // `admin_policy_apply_asset`, and a stream-policy change through
     // `admin_apply` (AdminAction::SetStreamPolicy).
 
-    /// Initializes the asset-policy module. Governor-only: the first
-    /// caller must be the governor bound at construction, so a stranger
-    /// cannot front-run deployment and seize the policy admin role
-    /// (issue #441 review). The governor may appoint a distinct policy
-    /// admin here, or hand off later via the two-step handoff.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Initializes the asset-policy module. Governor-only: the first"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " caller must be the governor bound at construction, so a stranger"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " cannot front-run deployment and seize the policy admin role"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " (issue #441 review). The governor may appoint a distinct policy"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " admin here, or hand off later via the two-step handoff."
+    )]
     pub fn policy_init(env: Env, caller: Address, admin: Address) -> Result<(), StreamError> {
         Self::require_governor(&env, &caller)?;
         policy::init(&env, &admin);
@@ -1327,10 +1393,22 @@ impl StreamAdmin {
         policy::get_queued_asset(&env, &asset)
     }
 
-    /// Sets governance policy floors and ceilings for streams of `token`
-    /// (or the global default if `token` is None). Governor-only, gated by
-    /// the governance timelock once bootstrapped — routes through
-    /// `admin_apply` like the other direct admin entrypoints.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Sets governance policy floors and ceilings for streams of `token`"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " (or the global default if `token` is None). Governor-only, gated by"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " the governance timelock once bootstrapped — routes through"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " `admin_apply` like the other direct admin entrypoints."
+    )]
     pub fn set_stream_policy(
         env: Env,
         caller: Address,
@@ -1741,8 +1819,14 @@ impl StreamAdmin {
 
     // ---- rate renegotiation (moved from core, issue #441) ----
 
-    /// Proposes a new rate for a stream. Either party may propose; the
-    /// other party accepts. An unexpired proposal blocks a fresh one.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Proposes a new rate for a stream. Either party may propose; the"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " other party accepts. An unexpired proposal blocks a fresh one."
+    )]
     pub fn propose_rate_change(
         env: Env,
         caller: Address,
@@ -1794,8 +1878,14 @@ impl StreamAdmin {
         Ok(())
     }
 
-    /// Accepts a pending rate change, rebalancing the deposit atomically
-    /// (the core setter does the re-pricing and the token movement).
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Accepts a pending rate change, rebalancing the deposit atomically"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " (the core setter does the re-pricing and the token movement)."
+    )]
     pub fn accept_rate_change(
         env: Env,
         caller: Address,
@@ -1838,9 +1928,18 @@ impl StreamAdmin {
         Ok(())
     }
 
-    /// Cancels a pending rate proposal. Only the address that created it
-    /// may cancel. It emits no event: the proposal never changed the
-    /// stream, and `RateChangeProposed` remains the permanent record.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Cancels a pending rate proposal. Only the address that created it"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " may cancel. It emits no event: the proposal never changed the"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " stream, and `RateChangeProposed` remains the permanent record."
+    )]
     pub fn cancel_rate_change(
         env: Env,
         caller: Address,
@@ -1857,7 +1956,10 @@ impl StreamAdmin {
         Ok(())
     }
 
-    /// Read-only view of a stream's pending rate proposal, if any.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Read-only view of a stream's pending rate proposal, if any."
+    )]
     pub fn pending_rate_change(env: Env, stream_id: u64) -> Option<PendingRateChange> {
         rate::get_pending_rate_change(&env, stream_id)
     }
@@ -1868,8 +1970,14 @@ impl StreamAdmin {
     // withdraw hot path reads it via `is_release_gated`. Only the
     // configuration entrypoint and the publisher report entrypoint move.
 
-    /// Sets the oracle configuration (publishers, threshold, max staleness).
-    /// Governor-only, and only before the timelock takeover.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Sets the oracle configuration (publishers, threshold, max staleness)."
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Governor-only, and only before the timelock takeover."
+    )]
     pub fn set_oracle_config(
         env: Env,
         caller: Address,
@@ -1887,8 +1995,14 @@ impl StreamAdmin {
         )
     }
 
-    /// Records an authorized external time feed report. The publisher's
-    /// authorization is required; the report is written to core storage.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Records an authorized external time feed report. The publisher's"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " authorization is required; the report is written to core storage."
+    )]
     pub fn submit_oracle_time(
         env: Env,
         publisher: Address,
@@ -1935,18 +2049,51 @@ impl StreamAdmin {
         }
     }
 
-    /// Splits an active stream into two children without moving tokens.
-    ///
-    /// Only the recipient can call this (their authorization is required). At
-    /// the split boundary `b` (now, or the stream's start if it has not
-    /// started) the parent's history, meaning what it accrued before `b` and
-    /// its cumulative `withdrawn`, moves to the first child, and the unaccrued
-    /// remainder is divided: `first_remaining` streams on the first child over
-    /// `[b, first_end_time)` and the rest on the second over
-    /// `[b, second_end_time)`. Both children keep the parent's `start_time`,
-    /// parties, token, cancelability and clock, and inherit its refund target.
-    /// The parent becomes `Cancelled` with no payout. Returns
-    /// `[first_child_id, second_child_id]`.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Splits an active stream into two children without moving tokens."
+    )]
+    #[cfg_attr(not(target_family = "wasm"), doc = "")]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Only the recipient can call this (their authorization is required). At"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " the split boundary `b` (now, or the stream's start if it has not"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " started) the parent's history, meaning what it accrued before `b` and"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " its cumulative `withdrawn`, moves to the first child, and the unaccrued"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " remainder is divided: `first_remaining` streams on the first child over"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " `[b, first_end_time)` and the rest on the second over"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " `[b, second_end_time)`. Both children keep the parent's `start_time`,"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " parties, token, cancelability and clock, and inherit its refund target."
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " The parent becomes `Cancelled` with no payout. Returns"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " `[first_child_id, second_child_id]`."
+    )]
     pub fn split_stream(
         env: Env,
         stream_id: u64,
@@ -2004,17 +2151,44 @@ impl StreamAdmin {
         Ok(ids)
     }
 
-    /// Merges two active streams with the same sender, recipient, token,
-    /// cancelability, clock and refund target into one new stream, without
-    /// moving tokens. Both the sender and the recipient must authorize it.
-    ///
-    /// At the boundary `b` (now, or the later start if either has not
-    /// started) both histories and the sum of both `withdrawn` move to the
-    /// merged stream, which starts at the earlier start and ends at the
-    /// earlier end. Both remainders stream over `[b, end_time)`: the summed
-    /// rate, plus the longer stream's surplus re-allocated into the shared
-    /// window, never truncated. Both parents become `Cancelled` with no
-    /// payout. Returns the merged id.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Merges two active streams with the same sender, recipient, token,"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " cancelability, clock and refund target into one new stream, without"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " moving tokens. Both the sender and the recipient must authorize it."
+    )]
+    #[cfg_attr(not(target_family = "wasm"), doc = "")]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " At the boundary `b` (now, or the later start if either has not"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " started) both histories and the sum of both `withdrawn` move to the"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " merged stream, which starts at the earlier start and ends at the"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " earlier end. Both remainders stream over `[b, end_time)`: the summed"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " rate, plus the longer stream's surplus re-allocated into the shared"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " window, never truncated. Both parents become `Cancelled` with no"
+    )]
+    #[cfg_attr(not(target_family = "wasm"), doc = " payout. Returns the merged id.")]
     pub fn merge_streams(env: Env, first_id: u64, second_id: u64) -> Result<u64, StreamError> {
         Self::require_not_frozen(&env)?;
         if first_id == second_id {
@@ -2115,11 +2289,20 @@ impl StreamAdmin {
         }
     }
 
-    /// Registers an oracle-attested release condition for a stream.
-    ///
-    /// The caller must be the stream's sender or recipient. `threshold` must
-    /// be within `1..=publishers.len()` and `timeout` must be in the future.
-    /// Returns the condition id.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Registers an oracle-attested release condition for a stream."
+    )]
+    #[cfg_attr(not(target_family = "wasm"), doc = "")]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " The caller must be the stream's sender or recipient. `threshold` must"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " be within `1..=publishers.len()` and `timeout` must be in the future."
+    )]
+    #[cfg_attr(not(target_family = "wasm"), doc = " Returns the condition id.")]
     pub fn register_condition(
         env: Env,
         caller: Address,
@@ -2174,11 +2357,23 @@ impl StreamAdmin {
         Ok(condition_id)
     }
 
-    /// Records a publisher's attestation for a stream's release condition.
-    ///
-    /// When enough fresh matching attestations reach the threshold, the
-    /// condition becomes `Met` and the stream is released. Attesting after
-    /// the timeout expires the condition instead.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Records a publisher's attestation for a stream's release condition."
+    )]
+    #[cfg_attr(not(target_family = "wasm"), doc = "")]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " When enough fresh matching attestations reach the threshold, the"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " condition becomes `Met` and the stream is released. Attesting after"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " the timeout expires the condition instead."
+    )]
     pub fn attest_condition(
         env: Env,
         publisher: Address,
@@ -2264,12 +2459,18 @@ impl StreamAdmin {
         Ok(())
     }
 
-    /// Returns the condition configuration and status for a stream, if any.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Returns the condition configuration and status for a stream, if any."
+    )]
     pub fn get_condition(env: Env, stream_id: u64) -> Option<StreamCondition> {
         Self::read_condition(&env, stream_id)
     }
 
-    /// Whether a stream is release-gated by a pending condition.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Whether a stream is release-gated by a pending condition."
+    )]
     pub fn is_release_gated(env: Env, stream_id: u64) -> bool {
         Self::read_condition(&env, stream_id).is_some_and(|c| c.status != ConditionStatus::Met)
     }
@@ -2284,29 +2485,83 @@ impl StreamAdmin {
     // `Withdrawn` events are still published by the core contract, during
     // the setter call.
 
-    /// Claims the accrued-but-unwithdrawn balance of several streams in one
-    /// transaction, one entry per requested id and in request order.
-    ///
-    /// One authorization covers the batch: the caller must be the recipient
-    /// of *every* stream listed, so a holder can never claim a counterparty's
-    /// stream by adding its id (rejected per-entry with `NotAuthorized`).
-    ///
-    /// **Per-entry isolation.** A stream that fails a pre-payout check — not
-    /// yours, not active, nothing accrued, overflow — is reported as a
-    /// skipped [`WithdrawEntry`] carrying that error's code and `amount: 0`,
-    /// and is never paid. A refused token transfer is the exception: state
-    /// and `Withdrawn` events are written before tokens move, so
-    /// `RecipientPayoutFailed` reverts the whole call.
-    ///
-    /// **`strict`.** `false` (the default behaviour) keeps partial success:
-    /// the call settles what it can and reports the rest. `true` turns any
-    /// per-entry rejection into a revert of the whole call, returning that
-    /// error, so an all-or-nothing claim either settles every stream or none.
-    ///
-    /// The call reverts before reading any state when `stream_ids` is empty
-    /// (`WithdrawBatchEmpty`), longer than [`MAX_WITHDRAW_BATCH`]
-    /// (`WithdrawBatchTooLarge`), or contains a duplicate id
-    /// (`WithdrawDuplicateStreamIds`).
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Claims the accrued-but-unwithdrawn balance of several streams in one"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " transaction, one entry per requested id and in request order."
+    )]
+    #[cfg_attr(not(target_family = "wasm"), doc = "")]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " One authorization covers the batch: the caller must be the recipient"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " of *every* stream listed, so a holder can never claim a counterparty's"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " stream by adding its id (rejected per-entry with `NotAuthorized`)."
+    )]
+    #[cfg_attr(not(target_family = "wasm"), doc = "")]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " **Per-entry isolation.** A stream that fails a pre-payout check — not"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " yours, not active, nothing accrued, overflow — is reported as a"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " skipped [`WithdrawEntry`] carrying that error's code and `amount: 0`,"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " and is never paid. A refused token transfer is the exception: state"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " and `Withdrawn` events are written before tokens move, so"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " `RecipientPayoutFailed` reverts the whole call."
+    )]
+    #[cfg_attr(not(target_family = "wasm"), doc = "")]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " **`strict`.** `false` (the default behaviour) keeps partial success:"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " the call settles what it can and reports the rest. `true` turns any"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " per-entry rejection into a revert of the whole call, returning that"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " error, so an all-or-nothing claim either settles every stream or none."
+    )]
+    #[cfg_attr(not(target_family = "wasm"), doc = "")]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " The call reverts before reading any state when `stream_ids` is empty"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " (`WithdrawBatchEmpty`), longer than [`MAX_WITHDRAW_BATCH`]"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " (`WithdrawBatchTooLarge`), or contains a duplicate id"
+    )]
+    #[cfg_attr(not(target_family = "wasm"), doc = " (`WithdrawDuplicateStreamIds`).")]
     pub fn withdraw_many(
         env: Env,
         recipient: Address,

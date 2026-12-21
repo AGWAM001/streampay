@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cross-SDK conformance orchestrator.
 
-Runs the TypeScript, Rust, Python and Java clients against one sandbox and
+Runs the TypeScript, Rust and Python clients against one sandbox and
 one vector suite, then compares every decoded payload with the recorded
 expectation and with every other client. It is deliberately dependency-free
 (stdlib only) and every external effect is an injectable command, so the
@@ -55,11 +55,15 @@ DEFAULT_CLIENTS = {
         "--example conformance -- {vectors}"
     ),
     "python": "env PYTHONPATH=sdks/python python3 -m streampay.conformance {vectors}",
-    "java": (
-        "java -cp sdks/java/build/classes/java/main "
-        "com.streampay.sdk.conformance.ConformanceMain {vectors}"
-    ),
 }
+# The Java client is opt-in, not a default: the CI conformance job builds
+# only the three clients above (no JDK/Gradle setup, no compiled Java
+# classes), so defaulting to Java made that gate fail on a missing binary
+# rather than on a decoding disagreement. After `gradle build` in
+# sdks/java, include it explicitly:
+#   --client java="java -cp sdks/java/build/classes/java/main \
+#       com.streampay.sdk.conformance.ConformanceMain {vectors}"
+# (alongside the three defaults, which --client replaces wholesale).
 LIVE_ENV = "STREAMPay_CONFORMANCE_LIVE"
 
 

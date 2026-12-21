@@ -15,6 +15,11 @@ import {
 } from "@/lib/path-payment";
 import { describePathPaymentTransaction } from "@/lib/tx-builder/path-payment";
 
+vi.mock("@/lib/i18n/provider", async () => {
+  const { makeFormatter } = await import("@/lib/i18n/format");
+  return { useT: () => makeFormatter("en") };
+});
+
 // jsdom installs its own Uint8Array realm; the Stellar SDK's XDR layer
 // instanceof-checks byte arrays, so align the global with Node's realm
 // (the realm SDK modules load in) before any operation is built.

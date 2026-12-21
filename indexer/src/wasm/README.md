@@ -61,10 +61,12 @@ V8 exposes no instruction fuel counter, so fuel is a proxy:
   transform in a `node:worker_threads` worker and terminating the worker
   on expiry. An infinite loop or unbounded `memory.grow` loop is killed;
   the subscription falls back to the raw stream with an alert, and
-  ingestion never stalls. The budget must exceed worker spawn time
-  (~250 ms measured in this sandbox; a pool would cut that) — a budget
-  below spawn time times out every invocation, so keep it above that
-  floor when tuning.
+  ingestion never stalls. The budget measures plugin execution
+  (instantiation + `transform`, from the worker's `ready` signal), not
+  worker spawn/module load (~250–550 ms cold), so a small budget is
+  usable; spawn itself is bounded separately (10 s) so a worker that
+  never starts still falls back. Total invocation latency still includes
+  spawn — a pool would cut that.
 - **Memory cap** (4 pages), enforced at validation from the module's
   declared maximum.
 - **Input/output size caps** (32 KiB each).

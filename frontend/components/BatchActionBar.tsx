@@ -1,6 +1,7 @@
 "use client";
 
 import { type InvalidationNotice, type BatchActionType } from "@/lib/batch";
+import { useT } from "@/lib/i18n/provider";
 
 export interface BatchActionBarProps {
   selectedCount: number;
@@ -22,21 +23,22 @@ export default function BatchActionBar({
   onTriggerStatusAction,
   isSimulating = false,
 }: BatchActionBarProps) {
+  const t = useT();
   if (selectedCount === 0 && invalidatedNotices.length === 0) {
     return null;
   }
 
   return (
-    <div className="batch-container" aria-label="Batch operations bar">
+    <div className="batch-container" aria-label={t("batchAction.barAria")}>
       {invalidatedNotices.length > 0 && (
         <div className="batch-warning" role="alert">
           <div className="batch-warning-header">
-            <strong>⚠️ Selection Warning (Live State Race Detected)</strong>
+            <strong>{t("batchAction.warning")}</strong>
             <button
               type="button"
               className="btn-text"
               onClick={onClearInvalidated}
-              aria-label="Dismiss warning"
+              aria-label={t("batchAction.dismissWarning")}
             >
               ✕
             </button>
@@ -54,7 +56,7 @@ export default function BatchActionBar({
           <div className="batch-summary">
             <span className="batch-badge">{selectedCount}</span>
             <span className="batch-text">
-              {selectedCount === 1 ? "stream selected" : "streams selected"}
+              {t("batchAction.selected", { count: selectedCount })}
             </span>
           </div>
 
@@ -64,9 +66,9 @@ export default function BatchActionBar({
               className="btn-batch btn-withdraw"
               disabled={isSimulating}
               onClick={() => onTriggerBatchAction("withdraw_max")}
-              title="Simulate and withdraw max accrued for all selected streams"
+              title={t("batchAction.withdrawMaxTitle")}
             >
-              {isSimulating ? "Simulating..." : `Withdraw Max (${selectedCount})`}
+              {isSimulating ? t("batchAction.simulating") : t("batchAction.withdrawMax", { count: selectedCount })}
             </button>
 
             <button
@@ -74,9 +76,9 @@ export default function BatchActionBar({
               className="btn-batch btn-cancel"
               disabled={isSimulating}
               onClick={() => onTriggerBatchAction("cancel")}
-              title="Simulate and cancel all selected streams"
+              title={t("batchAction.cancelTitle")}
             >
-              {isSimulating ? "Simulating..." : `Cancel (${selectedCount})`}
+              {isSimulating ? t("batchAction.simulating") : t("batchAction.cancel", { count: selectedCount })}
             </button>
 
             {onTriggerStatusAction && (
@@ -86,18 +88,18 @@ export default function BatchActionBar({
                   className="btn-batch"
                   disabled={isSimulating}
                   onClick={() => onTriggerStatusAction("pause")}
-                  title="Preview pausing the selected streams with a reason code"
+                  title={t("batchAction.pauseTitle")}
                 >
-                  Pause ({selectedCount})
+                  {t("batchAction.pause", { count: selectedCount })}
                 </button>
                 <button
                   type="button"
                   className="btn-batch"
                   disabled={isSimulating}
                   onClick={() => onTriggerStatusAction("resume")}
-                  title="Preview resuming the selected streams with a reason code"
+                  title={t("batchAction.resumeTitle")}
                 >
-                  Resume ({selectedCount})
+                  {t("batchAction.resume", { count: selectedCount })}
                 </button>
               </>
             )}
@@ -107,7 +109,7 @@ export default function BatchActionBar({
               className="btn-batch btn-clear"
               onClick={onDeselectAll}
             >
-              Deselect All
+              {t("batchAction.deselectAll")}
             </button>
           </div>
         </div>

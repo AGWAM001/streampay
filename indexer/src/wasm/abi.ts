@@ -60,7 +60,8 @@
  *   - wall-clock budget per invocation (`DEFAULT_TIMEOUT_MS`, enforced by
  *     running the transform in a `node:worker_threads` worker and
  *     terminating the worker on expiry — an infinite loop cannot stall
- *     ingestion);
+ *     ingestion; the budget starts when the worker signals `ready`, so
+ *     spawn/module-load time is not charged against the plugin);
  *   - memory cap (`MAX_MEMORY_PAGES`, enforced at validation time from the
  *     module's declared memory maximum — a module that declares no maximum,
  *     or one above the cap, is rejected before it ever runs);

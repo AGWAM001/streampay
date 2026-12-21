@@ -104,6 +104,11 @@ export const COGNATE_KEYS = [
   "templateJson.fieldCancelable",
   "publicShare.streamTitle",
   "publicShare.token",
+  // "Asset" is the German UI word (see form.asset); "C…" is a contract-id
+  // symbol and "stroops" is the Stellar unit name in every locale.
+  "timeline.filters.asset",
+  "notifications.assetContractPlaceholder",
+  "notifications.stroops",
 ] as const satisfies readonly MessageKey[];
 
 export const COGNATE_SET: ReadonlySet<string> = new Set(COGNATE_KEYS);

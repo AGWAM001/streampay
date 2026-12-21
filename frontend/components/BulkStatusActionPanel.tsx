@@ -13,6 +13,7 @@
  */
 
 import { useMemo, useRef, useState } from "react";
+import { useT } from "@/lib/i18n/provider";
 import type { StreamView } from "@/lib/stream-types";
 import type { TxSigner } from "@/lib/stellar";
 import {
@@ -68,6 +69,7 @@ export default function BulkStatusActionPanel({
   now = () => Math.floor(Date.now() / 1000),
   storage,
 }: BulkStatusActionPanelProps) {
+  const t = useT();
   const [action, setAction] = useState<BulkStatusAction>("pause");
   const [reasonCode, setReasonCode] = useState<BulkReasonCode>("leave");
   const [note, setNote] = useState("");
@@ -224,13 +226,13 @@ export default function BulkStatusActionPanel({
 
   return (
     <section className="card" aria-labelledby="bulk-status-heading">
-      <h3 id="bulk-status-heading">Bulk pause / resume selected streams</h3>
+      <h3 id="bulk-status-heading">{t("bulkStatus.title")}</h3>
       <p className="muted">{BULK_AUTHORITY_COPY}</p>
       <p className="muted">{BULK_ACCRUAL_COPY}</p>
 
       <div className="row">
         <label>
-          Action{" "}
+          {t("bulkStatus.action")}{" "}
           <select
             value={action}
             disabled={busy}
@@ -239,12 +241,12 @@ export default function BulkStatusActionPanel({
               setComplianceConfirmed(false);
             }}
           >
-            <option value="pause">Pause</option>
-            <option value="resume">Resume</option>
+            <option value="pause">{t("bulkStatus.pause")}</option>
+            <option value="resume">{t("bulkStatus.resume")}</option>
           </select>
         </label>
         <label>
-          Reason code{" "}
+          {t("bulkStatus.reasonCode")}{" "}
           <select
             value={reasonCode}
             disabled={busy}
@@ -258,7 +260,7 @@ export default function BulkStatusActionPanel({
           </select>
         </label>
         <label>
-          Note (optional)
+          {t("bulkStatus.noteOptional")}
           <input
             type="text"
             value={note}
@@ -274,23 +276,23 @@ export default function BulkStatusActionPanel({
         </p>
       )}
 
-      <h4>Preview ({plan.items.length} selected)</h4>
+      <h4>{t("bulkStatus.preview", { count: plan.items.length })}</h4>
       {plan.groupsByAsset.length > 0 && (
         <p className="muted">
-          Grouped by asset/team:{" "}
+          {t("bulkStatus.groupedBy")}{" "}
           {plan.groupsByAsset
             .map((group) => `${group.assetId}: ${group.streamIds.map((id) => `#${id}`).join(", ")}`)
             .join(" | ")}
         </p>
       )}
       <table>
-        <caption className="sr-only">Bulk pause/resume transition preview</caption>
+        <caption className="sr-only">{t("bulkStatus.previewCaption")}</caption>
         <thead>
           <tr>
-            <th scope="col">Stream</th>
-            <th scope="col">Asset / team</th>
-            <th scope="col">Current state</th>
-            <th scope="col">Intended transition</th>
+            <th scope="col">{t("bulkStatus.stream")}</th>
+            <th scope="col">{t("bulkStatus.assetTeam")}</th>
+            <th scope="col">{t("bulkStatus.currentState")}</th>
+            <th scope="col">{t("bulkStatus.intendedTransition")}</th>
           </tr>
         </thead>
         <tbody>
@@ -311,8 +313,7 @@ export default function BulkStatusActionPanel({
       {plan.requiresComplianceConfirmation && (
         <div role="alert">
           <p>
-            At least one stream was paused for a compliance hold. Resuming it needs
-            an explicit extra confirmation.
+            {t("bulkStatus.complianceWarning")}
           </p>
           <label>
             <input
@@ -321,7 +322,7 @@ export default function BulkStatusActionPanel({
               disabled={busy}
               onChange={(e) => setComplianceConfirmed(e.target.checked)}
             />{" "}
-            I confirm resuming stream(s) paused for compliance-hold.
+            {t("bulkStatus.complianceConfirm")}
           </label>
         </div>
       )}
@@ -340,7 +341,7 @@ export default function BulkStatusActionPanel({
         </button>
         {onClose && (
           <button type="button" disabled={busy} onClick={onClose}>
-            Close
+            {t("bulkStatus.close")}
           </button>
         )}
       </div>
@@ -352,23 +353,23 @@ export default function BulkStatusActionPanel({
           aria-valuemin={0}
           aria-valuemax={progress.total}
           aria-valuenow={progress.done}
-          aria-label="Bulk action progress"
+          aria-label={t("bulkStatus.progressAria")}
         >
-          Progress: {progress.done} / {progress.total}
+          {t("bulkStatus.progress", { done: progress.done, total: progress.total })}
         </div>
       )}
       {message && <p role="status">{message}</p>}
 
       {summary && (
         <div>
-          <h4>Per-stream results</h4>
+          <h4>{t("bulkStatus.results")}</h4>
           <table>
-            <caption className="sr-only">Bulk pause/resume results</caption>
+            <caption className="sr-only">{t("bulkStatus.resultsCaption")}</caption>
             <thead>
               <tr>
-                <th scope="col">Stream</th>
-                <th scope="col">Outcome</th>
-                <th scope="col">Details</th>
+                <th scope="col">{t("bulkStatus.stream")}</th>
+                <th scope="col">{t("bulkStatus.outcome")}</th>
+                <th scope="col">{t("bulkStatus.details")}</th>
               </tr>
             </thead>
             <tbody>
@@ -393,19 +394,18 @@ export default function BulkStatusActionPanel({
               disabled={busy}
               onClick={() => void retryFailed()}
             >
-              Retry failed ({summary.failed.length})
+              {t("bulkStatus.retryFailed", { count: summary.failed.length })}
             </button>
           )}
         </div>
       )}
 
-      <h4>Payroll pause/resume history (off-chain, this browser)</h4>
+      <h4>{t("bulkStatus.historyTitle")}</h4>
       <p className="muted">
-        The contract has no memo field, so reason code and note are stored
-        off-chain in this browser per wallet and shown in stream history.
+        {t("bulkStatus.historyNote")}
       </p>
       {records.length === 0 ? (
-        <p className="muted">No recorded pause/resume actions for this wallet yet.</p>
+        <p className="muted">{t("bulkStatus.historyEmpty")}</p>
       ) : (
         <ul>
           {[...records].reverse().slice(0, 20).map((record) => (

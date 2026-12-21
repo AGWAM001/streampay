@@ -2,8 +2,8 @@
 
 **Current state: core `streampay_contract.wasm` 129,021 bytes against the
 130,048-byte budget (`WASM_SIZE_BUDGET_KB` = 127), 1,027 B of headroom;
-`stream_admin.wasm` 119,410 bytes against its 122,880-byte budget
-(`ADMIN_WASM_SIZE_BUDGET_KB` = 120), 3,470 B of headroom.** Batch creation
+`stream_admin.wasm` 118,491 bytes against its 122,880-byte budget
+(`ADMIN_WASM_SIZE_BUDGET_KB` = 120), 4,389 B of headroom.** Batch creation
 (`create_streams` / `create_streams_batch`), stream templates
 (`approve_template` / `instantiate_template` / `get_template` /
 `get_stream_lineage` / `is_template_deprecated`) and hook registration
@@ -22,8 +22,9 @@ still 11,667 B under the 128 KiB protocol ceiling. See
 `scripts/check_wasm_size.sh` (`npm run wasm:size`, also run by
 `scripts/deploy_testnet.sh` after building both artifacts) against the
 128 KiB protocol ceiling and a 120 KiB budget (103,430 B measured
-with the #788 template registry; 119,410 B after the batch/template/hook
-move above)
+with the #788 template registry; 123,635 B after the all-Wave merge,
+back to 118,491 B after gating stream-admin's interface doc strings
+out of `contractspecv0` — Technique 1, 30 doc groups)
 (`ADMIN_WASM_SIZE_BUDGET_KB`). CI's contract job still builds and gates
 only the core Wasm inline; wiring the admin build + this script into
 that job needs a workflow edit, which is the remaining step to make the

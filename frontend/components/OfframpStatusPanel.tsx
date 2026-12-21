@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import OfframpStatusTimeline from "@/components/OfframpStatusTimeline";
+import { useT } from "@/lib/i18n/provider";
 import {
   fetchOfframpTimeline,
   fetchOfframpTrackers,
@@ -56,6 +57,7 @@ export default function OfframpStatusPanel({
   pollIntervalMs = OFFRAMP_POLL_INTERVAL_MS,
   fetchFn = defaultFetch,
 }: OfframpStatusPanelProps) {
+  const t = useT();
   // Keyed by wallet so a previous address's withdrawals can never render
   // under a newly connected one while its first load is in flight.
   const [loaded, setLoaded] = useState<{
@@ -158,7 +160,7 @@ export default function OfframpStatusPanel({
         }}
       >
         <h2 id="offramp-panel-title" style={{ margin: 0 }}>
-          Anchor withdrawals
+          {t("offrampStatus.title")}
         </h2>
         {address ? (
           <button
@@ -172,33 +174,30 @@ export default function OfframpStatusPanel({
         ) : null}
       </div>
       <p className="muted">
-        Off-ramp status for withdrawals started with a Stellar anchor,
-        tracked by the indexer for this wallet.
+        {t("offrampStatus.intro")}
       </p>
 
       {!address ? (
         <p className="muted" data-testid="offramp-connect">
-          Connect a wallet to see its anchor withdrawal status.
+          {t("offrampStatus.connect")}
         </p>
       ) : items === null && error === null ? (
         <p className="muted" data-testid="offramp-loading" aria-live="polite">
-          Loading anchor withdrawals…
+          {t("offrampStatus.loading")}
         </p>
       ) : (
         <>
           {error !== null ? (
             <p role="alert" data-testid="offramp-error">
-              Couldn&apos;t load anchor withdrawal status ({error}).{" "}
+              {t("offrampStatus.loadError", { error })}{" "}
               <button type="button" onClick={() => void load()}>
-                Retry
+                {t("offrampStatus.retry")}
               </button>
             </p>
           ) : null}
           {items !== null && items.length === 0 ? (
             <p className="muted" data-testid="offramp-none">
-              No anchor withdrawals are being tracked for this wallet yet.
-              When a withdrawal is started with an anchor and registered
-              for tracking, its status will appear here.
+              {t("offrampStatus.none")}
             </p>
           ) : null}
           {items?.map(({ summary, timeline }) => (
@@ -210,7 +209,7 @@ export default function OfframpStatusPanel({
                 <OfframpStatusTimeline timeline={timeline} />
               ) : (
                 <section
-                  aria-label="Off-ramp status"
+                  aria-label={t("offrampStatus.aria")}
                   data-testid="offramp-timeline-unavailable"
                 >
                   <h3 style={{ margin: "0 0 4px" }}>
@@ -218,12 +217,10 @@ export default function OfframpStatusPanel({
                     {summary.asset_code ? ` · ${summary.asset_code}` : ""}
                   </h3>
                   <p className="muted" style={{ margin: "0 0 4px" }}>
-                    via {summary.anchor_domain} · transaction{" "}
-                    {summary.anchor_tx_id}
+                    {t("offrampStatus.viaTransaction", { domain: summary.anchor_domain, id: summary.anchor_tx_id })}
                   </p>
                   <p className="muted" style={{ margin: 0 }}>
-                    {offrampPollStateLabel(summary)} · full history
-                    unavailable right now
+                    {offrampPollStateLabel(summary)} {t("offrampStatus.historyUnavailable")}
                   </p>
                 </section>
               )}

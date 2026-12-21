@@ -14,7 +14,7 @@
  * (50/page).
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { EMPTY_STREAM_HISTORY_FILTERS, filterStreamHistory, streamHistoryCsv, type StreamHistoryFilters } from "@/lib/stream-history-export";
 
 import { useLocale } from "@/lib/i18n/provider";
@@ -103,12 +103,20 @@ export default function StreamTimeline({
   const [freshness, setFreshness] = useState<TimelineFreshness | null>(null);
   const [truncated, setTruncated] = useState(false);
   const [page, setPage] = useState(0);
-  const [filters, setFilters] = useState<StreamHistoryFilters>({ ...EMPTY_STREAM_HISTORY_FILTERS, streamId: stream.id });
-  const [filtersReady, setFiltersReady] = useState(false);
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    setFilters({
+  // Initial filters come from the URL (an external store): the server
+  // snapshot is empty so hydration matches, then the client snapshot
+  // supplies the real query string without a set-state-in-effect.
+  const search = useSyncExternalStore(
+    (onChange) => {
+      window.addEventListener("popstate", onChange);
+      return () => window.removeEventListener("popstate", onChange);
+    },
+    () => window.location.search,
+    () => "",
+  );
+  const urlFilters = useMemo<StreamHistoryFilters>(() => {
+    const params = new URLSearchParams(search);
+    return {
       type: params.get("type") ?? "",
       from: params.get("from") ?? "",
       to: params.get("to") ?? "",
@@ -117,12 +125,18 @@ export default function StreamTimeline({
       asset: params.get("asset") ?? "",
       direction: (["all", "sent", "received", "neither"].includes(params.get("direction") ?? "")
         ? params.get("direction") : "all") as StreamHistoryFilters["direction"],
-    });
-    setFiltersReady(true);
-  }, [stream.id]);
+    };
+  }, [search, stream.id]);
+  const [filterOverride, setFilterOverride] = useState<{
+    streamId: string;
+    filters: StreamHistoryFilters;
+  } | null>(null);
+  const filters =
+    filterOverride?.streamId === stream.id ? filterOverride.filters : urlFilters;
+  const setFilters = (next: StreamHistoryFilters) =>
+    setFilterOverride({ streamId: stream.id, filters: next });
 
   useEffect(() => {
-    if (!filtersReady) return;
     const url = new URL(window.location.href);
     const values: Record<string, string> = {
       type: filters.type, from: filters.from, to: filters.to,
@@ -134,7 +148,7 @@ export default function StreamTimeline({
       else url.searchParams.delete(key);
     }
     window.history.replaceState({}, "", url.toString());
-  }, [filters, filtersReady]);
+  }, [filters]);
 
   const filteredEntries = useMemo(
     () => filterStreamHistory(entries ?? [], stream, filters, walletAddress),
@@ -143,7 +157,7 @@ export default function StreamTimeline({
 
   const updateFilter = (key: keyof StreamHistoryFilters, value: string) => {
     setPage(0);
-    setFilters((current) => ({ ...current, [key]: value }));
+    setFilters({ ...filters, [key]: value });
   };
 
   const downloadCsv = () => {

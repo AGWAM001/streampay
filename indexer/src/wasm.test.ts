@@ -232,11 +232,20 @@ test("host drops events when the plugin returns the drop marker", async () => {
   assert.equal(kept.status, "transformed");
 });
 
+test("wall-clock budget measures plugin execution, not worker spawn", async () => {
+  // Regression: the budget used to start when the worker was constructed,
+  // so cold spawn/module load (~250-550ms) was charged against it and the
+  // 500ms default fell back before the plugin ever ran — first invocation
+  // in a process, and under CI load. The budget now starts at the worker's
+  // `ready` signal, so a budget well below spawn time still transforms a
+  // plugin whose actual execution is microseconds.
+  const host = new WasmPluginHost({ timeoutMs: 250 });
+  const outcome = await host.transformEvent(buildPassthroughPlugin(), baseEvent());
+  assert.equal(outcome.status, "transformed");
+  if (outcome.status === "transformed") assert.deepEqual(outcome.output, baseEvent().data);
+});
+
 test("hostile plugins fail safe with a fallback, never throwing", async () => {
-  // Worker spawn takes ~250ms in this environment, so the budgets below
-  // are deliberately above spawn time: a runaway plugin must actually be
-  // running when the timeout kills it, and a trap must surface as a trap
-  // rather than as a timeout.
   const host = new WasmPluginHost({ timeoutMs: 2000 });
   const event = baseEvent();
   const cases: Array<[string, Uint8Array, RegExp]> = [

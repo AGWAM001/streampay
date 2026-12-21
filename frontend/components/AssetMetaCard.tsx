@@ -16,14 +16,15 @@
  * trustline or makes any mutating call.
  */
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   fetchExtendedAssetMeta,
   getCachedExtendedAssetMeta,
   type ExtendedAssetMeta,
   type TrustlineStatus,
 } from "@/lib/asset-meta";
-import { isNativeXlm, NETWORK_LABEL } from "@/lib/stellar";
+import { NETWORK_LABEL } from "@/lib/stellar";
+import { useT } from "@/lib/i18n/provider";
 
 // ---------------------------------------------------------------------------
 // Copy-to-clipboard helper
@@ -223,36 +224,33 @@ export default function AssetMetaCard({
   connectedAccount,
   compact = false,
 }: AssetMetaCardProps) {
-  const [meta, setMeta] = useState<ExtendedAssetMeta | null>(() => {
-    if (!token) return null;
-    return getCachedExtendedAssetMeta(token, connectedAccount);
-  });
-  const [loading, setLoading] = useState(!meta && Boolean(token));
+  const t = useT();
+  // Fetched metadata is keyed by the token/account it was fetched for, so a
+  // prop change derives loading/cached state during render instead of
+  // synchronously resetting state in an effect.
+  const fetchKey = token ? `${NETWORK_LABEL}:${token}:${connectedAccount ?? ""}` : null;
+  const [fetched, setFetched] = useState<{
+    key: string;
+    meta: ExtendedAssetMeta | null;
+  } | null>(null);
   const { copy, copiedLabel } = useCopyToClipboard();
   const headingId = useId();
 
+  const cached = useMemo(
+    () => (token ? getCachedExtendedAssetMeta(token, connectedAccount) : null),
+    [token, connectedAccount],
+  );
+  const meta = cached ?? (fetched?.key === fetchKey ? fetched.meta : null);
+  const loading = Boolean(token) && !cached && fetched?.key !== fetchKey;
+
   useEffect(() => {
-    if (!token) {
-      setMeta(null);
-      setLoading(false);
-      return;
-    }
-
-    // Check cache first (synchronous)
-    const cached = getCachedExtendedAssetMeta(token, connectedAccount);
-    if (cached) {
-      setMeta(cached);
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
+    if (!token || !fetchKey || cached) return;
     let active = true;
     fetchExtendedAssetMeta(token, connectedAccount)
-      .then((m) => { if (active) { setMeta(m); setLoading(false); } })
-      .catch(() => { if (active) setLoading(false); });
+      .then((m) => { if (active) setFetched({ key: fetchKey, meta: m }); })
+      .catch(() => { if (active) setFetched({ key: fetchKey, meta: null }); });
     return () => { active = false; };
-  }, [token, connectedAccount, NETWORK_LABEL]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [token, connectedAccount, fetchKey, cached]);
 
   if (!token) return null;
 
@@ -281,7 +279,7 @@ export default function AssetMetaCard({
       <div
         style={cardStyle}
         role="status"
-        aria-label="Loading asset metadata"
+        aria-label={t("assetMeta.loadingAria")}
         aria-live="polite"
         aria-busy="true"
       >
@@ -295,7 +293,7 @@ export default function AssetMetaCard({
             marginBottom: "10px",
           }}
         >
-          Asset Identity
+          {t("assetMeta.identity")}
         </div>
         <table style={{ borderCollapse: "collapse", width: "100%" }}>
           <tbody>
@@ -318,7 +316,7 @@ export default function AssetMetaCard({
           background: "var(--status-warning-subtle)",
         }}
         role="note"
-        aria-label="Asset identity unverified"
+        aria-label={t("assetMeta.unverifiedAria")}
       >
         <span
           style={{
@@ -329,10 +327,10 @@ export default function AssetMetaCard({
             letterSpacing: "0.07em",
           }}
         >
-          ⚠ Asset identity unverified
+          {t("assetMeta.unverified")}
         </span>
         <p style={{ margin: "4px 0 0", fontSize: "0.8rem", color: "var(--status-warning)" }}>
-          Metadata could not be resolved. Verify the contract address before signing.
+          {t("assetMeta.unresolved")}
         </p>
       </div>
     );
@@ -398,14 +396,14 @@ export default function AssetMetaCard({
       >
         <tbody>
           {/* Code */}
-          <MetaRow label="Code" value={meta.code} />
+          <MetaRow label={t("assetMeta.code")} value={meta.code} />
 
           {/* Decimals */}
-          <MetaRow label="Decimals" value={meta.decimals} />
+          <MetaRow label={t("assetMeta.decimals")} value={meta.decimals} />
 
           {/* Contract ID */}
           <MetaRow
-            label="Contract"
+            label={t("assetMeta.contract")}
             value={
               <span className="mono" style={{ fontSize: "0.78rem", wordBreak: "break-all" }}>
                 {meta.contractId}
@@ -420,7 +418,7 @@ export default function AssetMetaCard({
           {/* Issuer (classic assets only) */}
           {meta.issuer && (
             <MetaRow
-              label="Issuer"
+              label={t("assetMeta.issuer")}
               value={
                 <span
                   className="mono"
@@ -441,7 +439,7 @@ export default function AssetMetaCard({
           {/* Home domain (classic assets, informational only) */}
           {meta.issuer && (
             <MetaRow
-              label="Home domain"
+              label={t("assetMeta.homeDomain")}
               value={
                 meta.homeDomain ? (
                   <span style={{ fontSize: "0.82rem" }}>
@@ -452,15 +450,15 @@ export default function AssetMetaCard({
                         fontSize: "0.72rem",
                         color: "var(--muted)",
                       }}
-                      aria-label="(informational only — not an endorsement)"
-                      title="Informational only — verify this domain independently before trusting"
+                      aria-label={t("assetMeta.informationalAria")}
+                      title={t("assetMeta.informationalTitle")}
                     >
-                      (informational)
+                      {t("assetMeta.informational")}
                     </span>
                   </span>
                 ) : (
                   <span style={{ color: "var(--muted)", fontSize: "0.78rem" }}>
-                    Unknown
+                    {t("assetMeta.unknown")}
                   </span>
                 )
               }
@@ -470,10 +468,10 @@ export default function AssetMetaCard({
           {/* Soroban-native explanation */}
           {isSorobanNative && !meta.issuer && (
             <MetaRow
-              label="Issuer"
+              label={t("assetMeta.issuer")}
               value={
                 <span style={{ color: "var(--muted)", fontSize: "0.78rem" }}>
-                  None — pure Soroban token (no classic Stellar asset)
+                  {t("assetMeta.pureSorobanIssuer")}
                 </span>
               }
             />
@@ -482,10 +480,10 @@ export default function AssetMetaCard({
           {/* Native XLM explanation */}
           {isNative && (
             <MetaRow
-              label="Issuer"
+              label={t("assetMeta.issuer")}
               value={
                 <span style={{ color: "var(--muted)", fontSize: "0.78rem" }}>
-                  Native XLM — no issuer
+                  {t("assetMeta.nativeIssuer")}
                 </span>
               }
             />
@@ -494,13 +492,13 @@ export default function AssetMetaCard({
           {/* Trustline status (not shown for native XLM) */}
           {!isNative && (
             <MetaRow
-              label="Trustline"
+              label={t("assetMeta.trustline")}
               value={
                 connectedAccount ? (
                   <TrustlineBadge status={meta.trustlineStatus} />
                 ) : (
                   <span style={{ color: "var(--muted)", fontSize: "0.78rem" }}>
-                    Connect wallet to check trustline
+                    {t("assetMeta.connectTrustline")}
                   </span>
                 )
               }
@@ -519,7 +517,7 @@ export default function AssetMetaCard({
                   paddingBottom: "0.4rem",
                 }}
               >
-                Pure Soroban tokens have no classic Stellar trustline concept.
+                {t("assetMeta.pureSorobanTrustline")}
               </td>
             </tr>
           )}
@@ -536,8 +534,7 @@ export default function AssetMetaCard({
           }}
           role="alert"
         >
-          Metadata could not be fully resolved. Verify the contract address
-          and issuer before signing.
+          {t("assetMeta.partiallyUnresolved")}
         </p>
       )}
     </div>
