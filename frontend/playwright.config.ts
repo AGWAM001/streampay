@@ -81,7 +81,12 @@ export default defineConfig({
   webServer: {
     // Serves the output of `npm run build-storybook`; the visual suite never
     // runs against the dev server, whose HMR client injects its own DOM.
-    command: `npx vite preview --outDir storybook-static --port ${PORT} --strictPort --host 127.0.0.1`,
+    // --bypass-lock: CI re-runs this suite in the same job to render
+    // candidate baselines after a visual failure, and the first run
+    // leaves a vite command-lock behind. Without the bypass the
+    // re-render dies on that stale lock and the uploaded candidate
+    // baselines are just the committed ones.
+    command: `npx vite preview --bypass-lock --outDir storybook-static --port ${PORT} --strictPort --host 127.0.0.1`,
     url: `http://127.0.0.1:${PORT}/index.json`,
     reuseExistingServer: !CI,
     timeout: 60_000,
