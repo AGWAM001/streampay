@@ -952,6 +952,11 @@ export class AnalyticsStore {
     }).deferred();
   }
 
+  /** Journal source for audit-grade statements (#829). */
+  statementJournal(): JournalSource {
+    return this.journal;
+  }
+
   appliedSeq(): number {
     const row = this.db.prepare("SELECT last_seq FROM analytics_watermarks WHERE view = 'asset_totals'").get() as
       | { last_seq: number }

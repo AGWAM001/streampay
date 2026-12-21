@@ -450,6 +450,35 @@ export class OutboxStore {
     }));
   }
 
+  /**
+   * Retracted/reorg journal rows, oldest first. Retracted rows are excluded
+   * from `journalAfterSeq`; this list lets an auditor-grade export state
+   * explicitly what was excluded and why (issue #829).
+   */
+  retractedEvents(): Array<{
+    seq: number;
+    event_id: string;
+    ledger: number;
+    name: string;
+    retracted_at: string;
+    retract_reason: string | null;
+  }> {
+    const rows = this.db
+      .prepare(
+        `SELECT seq, event_id, ledger, name, retracted_at, retract_reason
+         FROM outbox_events WHERE retracted_at IS NOT NULL ORDER BY seq ASC`
+      )
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      seq: Number(row.seq),
+      event_id: String(row.event_id),
+      ledger: Number(row.ledger),
+      name: String(row.name),
+      retracted_at: String(row.retracted_at),
+      retract_reason: row.retract_reason === null || row.retract_reason === undefined ? null : String(row.retract_reason),
+    }));
+  }
+
   /** Highest journal row that has not been retracted. */
   journalTip(): { seq: number; ledger: number } {
     const row = this.db

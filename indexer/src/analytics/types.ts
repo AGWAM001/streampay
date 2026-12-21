@@ -179,6 +179,18 @@ export interface JournalEvent {
 export interface JournalSource {
   journalAfterSeq(afterSeq: number, limit: number): JournalEvent[];
   journalTip(): { seq: number; ledger: number };
+  /** Retracted/reorg journal rows, for the explicit exclusion note (#829). */
+  retractedEvents?(): RetractedJournalEvent[];
+}
+
+/** One retracted journal row; kept by the journal but never folded again. */
+export interface RetractedJournalEvent {
+  seq: number;
+  event_id: string;
+  ledger: number;
+  name: string;
+  retracted_at: string;
+  retract_reason: string | null;
 }
 
 /** Where a view's fold stopped. `seq` is authoritative; the ledger is the staleness key. */

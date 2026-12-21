@@ -1,10 +1,20 @@
 import { timingSafeEqual } from "node:crypto";
 import type express from "express";
+import type { Keypair } from "@stellar/stellar-sdk";
 import { sanitizeError } from "../privacy.js";
 import type { AnalyticsMetrics } from "./metrics.js";
 import type { AnalyticsRefresher } from "./refresh.js";
+import { generateStatementBundle, StatementError } from "./statement.js";
 import type { AnalyticsStore } from "./store.js";
 import { VIEW_HELP, type ReadGate, type ViewName } from "./types.js";
+
+/** Signing and tenant-ownership configuration for auditable statements (#829). */
+export interface StatementsApiConfig {
+  /** Ed25519 operator key; publish its public key for offline verifiers to pin. */
+  signer: Keypair;
+  /** Stellar address -> tenant id; tenant API keys may only read their own addresses. */
+  addressOwners?: Record<string, string>;
+}
 
 export interface AnalyticsApiConfig {
   refresher: AnalyticsRefresher;
@@ -17,6 +27,8 @@ export interface AnalyticsApiConfig {
   mutationRateLimitPerSecond?: number;
   /** Exact reverse-proxy depth used to derive the rate-limit client address. */
   trustProxyHops?: number;
+  /** Signed accrual statement export (#829); absent answers 503. */
+  statements?: StatementsApiConfig;
 }
 
 const MAX_FORECAST_POINTS = 10_000;
@@ -301,6 +313,81 @@ export function registerAnalyticsRoutes(app: express.Express, store: AnalyticsSt
       return serveGated(res, store, api.metrics, "rate_ladder", gate, () =>
         store.forecast({ token, atMs, horizonMs })
       );
+    })
+  );
+
+  app.get(
+    "/api/analytics/statements/:address",
+    route(async (req, res) => {
+      const unavailable = disabled(res);
+      if (unavailable) return unavailable;
+      const statements = api.statements;
+      if (!statements) {
+        return sendJson(res, 503, {
+          code: "statement_export_not_configured",
+          error: "statement export is not configured: set STATEMENT_SIGNER_SECRET (or AUDIT_SIGNER_SECRET)",
+        });
+      }
+      const address = String(req.params.address ?? "");
+      if (!/^[GCB][A-Z2-7]{55}$/.test(address)) throw new RouteError(400, "invalid Stellar address");
+      // Authorisation: tenant API keys may read only addresses their tenant
+      // owns; operator keys and legacy deployment tokens are deployment-wide.
+      const principal = req.apiKeyPrincipal;
+      if (principal && !principal.legacy && !principal.scopes.includes("operator:admin")) {
+        const owner = statements.addressOwners?.[address] ?? null;
+        if (owner === null || owner !== principal.tenantId) {
+          return sendJson(res, 403, {
+            code: "address_not_authorised",
+            error: "this API key is not authorised to read statements for this address",
+          });
+        }
+      }
+      const fromMs = queryInt(req.query["from_ms"], "from_ms");
+      const toMs = queryInt(req.query["to_ms"], "to_ms");
+      if (fromMs === undefined || toMs === undefined) {
+        throw new RouteError(400, "from_ms and to_ms are required");
+      }
+      if (fromMs > toMs) throw new RouteError(400, "from_ms must not exceed to_ms");
+      const token = queryText(req.query["token"], "token");
+      const streamId = queryText(req.query["stream_id"], "stream_id");
+      if (streamId !== undefined && !/^\d+$/.test(streamId)) {
+        throw new RouteError(400, "stream_id must be an unsigned integer");
+      }
+      const format = req.query["format"] === undefined ? "json" : String(req.query["format"]);
+      if (!["json", "statement", "csv", "manifest"].includes(format)) {
+        throw new RouteError(400, "format must be json, statement, csv or manifest");
+      }
+      let bundle;
+      try {
+        bundle = generateStatementBundle({
+          journal: store.statementJournal(),
+          address,
+          fromMs,
+          toMs,
+          token: token ?? null,
+          streamId: streamId ?? null,
+          signer: statements.signer,
+        });
+      } catch (err) {
+        if (err instanceof StatementError) {
+          if (err.code === "stream_not_authorised") {
+            return sendJson(res, 403, { code: err.code, error: err.message });
+          }
+          throw new RouteError(400, err.message);
+        }
+        throw err;
+      }
+      res.setHeader("x-statement-signer", bundle.manifest.signer_public_key);
+      res.setHeader("x-statement-as-of-ledger", String(bundle.manifest.as_of.ledger));
+      if (format === "manifest") return sendJson(res, 200, bundle.manifest);
+      if (format === "csv") {
+        res.setHeader("content-type", "text/csv; charset=utf-8");
+        return res.send(bundle.files["detail.csv"]);
+      }
+      if (format === "statement") {
+        return res.status(200).type("application/json").send(bundle.files["statement.json"]);
+      }
+      return sendJson(res, 200, bundle);
     })
   );
 

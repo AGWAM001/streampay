@@ -143,7 +143,7 @@ const KNOWN_SEGMENTS: ReadonlySet<string> = new Set([
   "traces", "correlate", "wasm", "fallbacks", "plugins", "approve",
   "subscriptions", "graphql", "schema", "health", "metrics",
   "analytics", "accrual", "addresses", "assets", "forecast", "rebuild",
-  "refresh", "views",
+  "refresh", "views", "statements",
   "anomaly", "detections", "feedback", "incidents", "promotion", "rules",
   "override", "promote",
   "webhooks", "deliveries", "dlq", "retry", "endpoints", "rotate-secret",

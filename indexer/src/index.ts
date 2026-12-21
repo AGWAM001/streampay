@@ -150,6 +150,20 @@ function envRatio(name: string, def: number): number {
   return value;
 }
 
+/** Parse `address=tenant,address=tenant` into the statement ownership map (#829). */
+function parseStatementAddressOwners(raw: string | undefined): Record<string, string> {
+  const owners: Record<string, string> = {};
+  if (!raw) return owners;
+  for (const pair of raw.split(",")) {
+    const separator = pair.indexOf("=");
+    if (separator <= 0) continue;
+    const address = pair.slice(0, separator).trim();
+    const tenant = pair.slice(separator + 1).trim();
+    if (address !== "" && tenant !== "") owners[address] = tenant;
+  }
+  return owners;
+}
+
 /** Ledger to index from on a fresh database; unset means "start at the tip". */
 function configuredStartLedger(): number | undefined {
   const raw = process.env.START_LEDGER;
@@ -2176,6 +2190,24 @@ export async function run(): Promise<void> {
     console.warn("[indexer] AUDIT_SIGNER_SECRET is unset: GET /api/audit/export will answer 503");
   }
 
+  // ── Accrual statement export signer (#829) ─────────────────────────────────
+  // Dedicated STATEMENT_SIGNER_SECRET is preferred, falling back to the audit
+  // signer so an operator who already pinned that key can verify statements
+  // too; with neither set the route answers 503 rather than signing with an
+  // ephemeral key. Tenant API keys may only read addresses mapped in
+  // STATEMENT_ADDRESS_TENANTS (`address=tenant,address=tenant`).
+  const statementSignerSecret =
+    process.env.STATEMENT_SIGNER_SECRET ?? auditSignerSecret;
+  const statementExport = statementSignerSecret
+    ? {
+        signer: Keypair.fromSecret(statementSignerSecret),
+        addressOwners: parseStatementAddressOwners(process.env.STATEMENT_ADDRESS_TENANTS),
+      }
+    : undefined;
+  if (!statementExport) {
+    console.warn("[indexer] STATEMENT_SIGNER_SECRET is unset: GET /api/analytics/statements/:address will answer 503");
+  }
+
   // ── RPC manager: shared across the indexer, replaces the ad-hoc fetch helper.
   // Additional endpoints can be added via RPC_URL_FALLBACK_1, RPC_URL_FALLBACK_2 env vars.
   //
@@ -2385,6 +2417,7 @@ export async function run(): Promise<void> {
       apiToken: process.env[ANALYTICS_ENV.apiToken]?.trim() || undefined,
       mutationRateLimitPerSecond: Math.max(1, envInt(ANALYTICS_ENV.mutationRate, 5)),
       trustProxyHops: envNonNegativeInt("TRUST_PROXY_HOPS", 0),
+      statements: statementExport,
     },
     // Scoped API keys (#811). Enforcement is opt-in so existing deployments
     // keep their current auth until an operator provisions keys and flips

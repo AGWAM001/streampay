@@ -132,6 +132,13 @@ Changing bucket width changes the meaning of existing bucket rows. Run a manual
 rebuild after changing it. Keep the throughput budget above sustained ingestion
 or lag will grow even when every individual tick succeeds.
 
+## Auditable historical accrual statements
+
+Signed, period-based accrual statements with journal provenance and an
+offline verifier live at `GET /api/analytics/statements/:address`; see
+[`ACCRUAL_STATEMENTS.md`](./ACCRUAL_STATEMENTS.md) for accounting
+definitions, the export bundle and verification walkthrough.
+
 ## HTTP API
 
 All view responses have `{ view, data, staleness, waited_ms }`. Amounts are JSON

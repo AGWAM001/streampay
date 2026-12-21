@@ -339,7 +339,7 @@ function replaceSchedule(
   addSchedule(context, dim, newUntilRealMs, 1);
 }
 
-function accruedAt(dim: StreamDim, atMs: number): bigint {
+export function accruedAt(dim: StreamDim, atMs: number): bigint {
   const at = BigInt(Math.max(0, Math.floor(atMs / 1000)));
   let total = 0n;
   for (const segment of scheduleSegments(dim)) {
