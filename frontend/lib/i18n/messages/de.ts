@@ -1998,4 +1998,31 @@ export const de: Record<MessageKey, string> = {
   "payrollFunding.shortfall": "Fehlbetrag: {amount} fehlen",
   "payrollFunding.unknown": "Unbekannt",
   "payrollFunding.runRequires": "{run}: erfordert {required} (kumuliert {cumulative})",
+
+  "cashout.title": "In Fiat auszahlen",
+  "cashout.subtitle":
+    "Wandle dein akkumuliertes Stream-Guthaben über einen regulierten Anker in Fiat um. StreamPay hält kein Fiat, keine KYC-Daten und keine Bankdaten — Identität und Auszahlung übernimmt der Anker.",
+  "cashout.amountLabel": "Betrag zum Auszahlen",
+  "cashout.amountHint": "Standard: vollständiges verfügbares Guthaben.",
+  "cashout.anchorLabel": "Anker",
+  "cashout.noAnchors": "Für dieses Netzwerk sind keine Anker konfiguriert.",
+  "cashout.feeShareLabel": "Anker-Gebühr",
+  "cashout.feeWarning":
+    "Dieser Anker berechnet {percent}% — über der Warnschwelle von {threshold}%. Vergleiche Angebote, bevor du fortfährst.",
+  "cashout.kycHandoff":
+    "Identitätsprüfung und Bankdaten werden vom Anker erhoben, nicht von StreamPay.",
+  "cashout.start": "Auszahlen starten",
+  "cashout.starting": "Wird gestartet …",
+  "cashout.discovering": "Anker werden gesucht …",
+  "cashout.timeline.title": "Fortschritt der Auszahlung",
+  "cashout.timeline.initiated": "Gestartet",
+  "cashout.timeline.kyc": "Identitätsprüfung (Anker)",
+  "cashout.timeline.quoted": "Angebot erhalten",
+  "cashout.timeline.completed": "Abgeschlossen",
+  "cashout.ref.label": "Referenz",
+  "cashout.ref.copy": "Kopieren",
+  "cashout.ref.copied": "Kopiert",
+  "cashout.status.idle": "Bereit zur Auszahlung.",
+  "cashout.status.done": "Auszahlung abgeschlossen.",
+  "cashout.error": "Auszahlung fehlgeschlagen: {reason}",
 };

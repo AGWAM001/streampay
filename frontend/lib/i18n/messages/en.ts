@@ -2004,6 +2004,33 @@ export const en = {
   "payrollFunding.shortfall": "Shortfall: {amount} missing",
   "payrollFunding.unknown": "Unknown",
   "payrollFunding.runRequires": "{run}: requires {required} (cumulative {cumulative})",
+
+  "cashout.title": "Cash out to fiat",
+  "cashout.subtitle":
+    "Convert your accrued stream balance to fiat through a regulated anchor. StreamPay never holds fiat, KYC data, or bank details — the anchor handles identity and payout.",
+  "cashout.amountLabel": "Amount to cash out",
+  "cashout.amountHint": "Defaults to your full available balance.",
+  "cashout.anchorLabel": "Anchor",
+  "cashout.noAnchors": "No anchors are configured for this network.",
+  "cashout.feeShareLabel": "Anchor fee",
+  "cashout.feeWarning":
+    "This anchor charges {percent}% — above the {threshold}% warning threshold. Compare quotes before proceeding.",
+  "cashout.kycHandoff":
+    "Identity verification and bank details are collected by the anchor, not by StreamPay.",
+  "cashout.start": "Start cash-out",
+  "cashout.starting": "Starting…",
+  "cashout.discovering": "Discovering anchors…",
+  "cashout.timeline.title": "Cash-out progress",
+  "cashout.timeline.initiated": "Initiated",
+  "cashout.timeline.kyc": "Identity verification (anchor)",
+  "cashout.timeline.quoted": "Quote received",
+  "cashout.timeline.completed": "Completed",
+  "cashout.ref.label": "Reference",
+  "cashout.ref.copy": "Copy",
+  "cashout.ref.copied": "Copied",
+  "cashout.status.idle": "Ready to cash out.",
+  "cashout.status.done": "Cash-out completed.",
+  "cashout.error": "Cash-out failed: {reason}",
 } as const;
 
 export type MessageKey = keyof typeof en;

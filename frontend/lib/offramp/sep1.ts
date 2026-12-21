@@ -283,3 +283,37 @@ export function parseStellarToml(tomlText: string): Sep1TomlResult {
     currencies,
   };
 }
+
+import { validateUrlSync } from "./ssrf.ts";
+import type { AnchorRegistryEntry, DiscoveryResult } from "./types.ts";
+
+export async function discoverSep1(
+  entry: AnchorRegistryEntry,
+  opts: { fetchImpl?: typeof fetch; maxBytes?: number } = {}
+): Promise<DiscoveryResult> {
+  const fetchedAt = Date.now();
+  const url = `https://${entry.homeDomain}/.well-known/stellar.toml`;
+  const check = validateUrlSync(url);
+  if (!check.safe) return { state: { status: "ssrf_blocked", reason: check.reason ?? "blocked" }, fetchedAt };
+  let text: string;
+  try {
+    const res = await (opts.fetchImpl ?? fetch)(url);
+    if (!res.ok) return { state: { status: "unreachable", reason: `HTTP ${res.status}` }, fetchedAt };
+    text = await res.text();
+  } catch (e) {
+    return { state: { status: "unreachable", reason: e instanceof Error ? e.message : "fetch failed" }, fetchedAt };
+  }
+  if (text.length > (opts.maxBytes ?? 262144)) return { state: { status: "oversized", reason: "stellar.toml too large" }, fetchedAt };
+  let parsed;
+  try { parsed = parseStellarToml(text); } catch (e) {
+    const code = e instanceof OfframpParseError ? e.code : "";
+    return { state: { status: code === "NON_HTTPS_URL" ? "invalid_url" : "malformed_toml", reason: e instanceof Error ? e.message : "parse failed" }, fetchedAt };
+  }
+  if (!parsed.transferServerSep24) return { state: { status: "missing_sep24", reason: "no TRANSFER_SERVER_SEP0024" }, fetchedAt };
+  const currencies = parsed.currencies.map((c) => c.code ?? "").filter(Boolean);
+  if (currencies.length === 0) {
+    const m = text.match(/^CURRENCIES\s*=\s*\[([^\]]*)\]/m);
+    if (m) for (const q of m[1].matchAll(/"([^"]+)"/g)) currencies.push(q[1]);
+  }
+  return { state: { status: "ok" }, info: { homeDomain: entry.homeDomain, transferServerSep24: parsed.transferServerSep24, webAuthEndpoint: parsed.webAuthEndpoint, signingKey: parsed.signingKey, currencies, raw: {} }, fetchedAt };
+}

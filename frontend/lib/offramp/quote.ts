@@ -34,6 +34,8 @@ export interface QuoteResult {
   totalReceived: string;
   quotedAt: number;
   expiresAt?: number;
+  /** Reference returned by the anchor/quote (when available). */
+  reference?: string;
   stale: boolean;
   error?: string;
   /** Per-anchor timeout/failure state. */
@@ -188,7 +190,7 @@ export async function compareQuotes(
       // Try SEP-38 if URL provided
       if (sep38Url) {
         try {
-          const { price, feeTotal } = await fetchSep38Price(
+          const { raw, price, feeTotal } = await fetchSep38Price(
             sep38Url,
             { sellAsset: sellAssetStr, buyAsset: request.buyAsset, sellAmount: request.sellAmount },
             { fetchImpl, timeoutMs }
@@ -202,6 +204,11 @@ export async function compareQuotes(
             fees: feeTotal !== "0" ? [{ label: "anchor fee", amount: feeTotal }] : [],
             totalReceived: total,
             quotedAt: now(),
+            reference: (() => {
+              const r = raw as { id?: unknown; quote_id?: unknown; reference?: unknown };
+              const v = r.id ?? r.quote_id ?? r.reference;
+              return v === undefined || v === null || v === "" ? undefined : String(v);
+            })(),
           };
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);

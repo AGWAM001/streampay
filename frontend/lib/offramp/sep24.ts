@@ -425,3 +425,49 @@ export function parseSep24Transaction(payload: unknown): Sep24Transaction {
     refunded,
   };
 }
+
+import { validateUrlSync } from "./ssrf.ts";
+import type { AnchorCapability, AnchorRegistryEntry, CapabilityState } from "./types.ts";
+
+const capabilityCache = new Map<string, AnchorCapability>();
+export function clearCapabilityCache(): void { capabilityCache.clear(); }
+
+export async function probeCapabilities(
+  transferServer: string,
+  opts: { fetchImpl?: typeof fetch; ttlMs?: number; homeDomain?: string } = {}
+): Promise<CapabilityState> {
+  const ttlMs = opts.ttlMs ?? 300000;
+  const cached = capabilityCache.get(transferServer);
+  if (cached && Date.now() - cached.fetchedAt < ttlMs) return { status: "ok", capability: cached };
+  const url = `${transferServer.replace(/\/$/, "")}/info`;
+  const check = validateUrlSync(url);
+  if (!check.safe) return { status: "unreachable", reason: check.reason ?? "blocked" };
+  try {
+    const res = await (opts.fetchImpl ?? fetch)(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json = await res.json() as { withdraw?: Record<string, Record<string, unknown>> };
+    if (!json.withdraw || typeof json.withdraw !== "object") return { status: "malformed", reason: "missing withdraw" };
+    const capability: AnchorCapability = {
+      homeDomain: opts.homeDomain ?? new URL(transferServer).hostname,
+      transferServer,
+      assets: Object.entries(json.withdraw).map(([key, a]) => {
+        const [code, issuer = ""] = key.split(":");
+        return { code, issuer: String(a.issuer ?? issuer), feeFixed: String(a.fee_fixed ?? 0), feePercent: String(a.fee_percent ?? 0), minAmount: a.min_amount !== undefined ? String(a.min_amount) : undefined, maxAmount: a.max_amount !== undefined ? String(a.max_amount) : undefined, enabled: a.enabled !== false };
+      }),
+      fetchedAt: Date.now(), ttlMs,
+    };
+    capabilityCache.set(transferServer, capability);
+    return { status: "ok", capability };
+  } catch (e) {
+    if (cached) return { status: "ok", capability: { ...cached, stale: true } };
+    return { status: "unreachable", reason: e instanceof Error ? e.message : "fetch failed" };
+  }
+}
+
+export async function getCapabilities(
+  entry: AnchorRegistryEntry,
+  transferServer: string,
+  opts: { fetchImpl?: typeof fetch; ttlMs?: number } = {}
+): Promise<CapabilityState> {
+  return probeCapabilities(transferServer, { ...opts, homeDomain: entry.homeDomain });
+}

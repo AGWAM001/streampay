@@ -29,6 +29,12 @@
     "deploy:local": "bash scripts/seed-local.sh",
 
     "seed":        "bash scripts/seed-local.sh",
+    "devnet:up":   "bash scripts/devnet.sh up",
+    "devnet:down": "bash scripts/devnet.sh down",
+    "devnet:status": "bash scripts/devnet.sh status",
+    "devnet:seed": "bash scripts/devnet.sh seed",
+    "devnet:smoke": "bash scripts/devnet-smoke.sh",
+    "devnet:faucet": "bash scripts/devnet-faucet.sh",
 
     "dev":         "cd frontend && npm run dev",
 

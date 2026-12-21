@@ -266,6 +266,8 @@ export interface MessageParams {
   "payrollFunding.cumulative": { count: number };
   "payrollFunding.shortfall": { amount: string };
   "payrollFunding.runRequires": { run: string; required: string; cumulative: string };
+  "cashout.feeWarning": { percent: string; threshold: string };
+  "cashout.error": { reason: string };
 }
 
 export type ParamsOf<K extends MessageKey> = K extends keyof MessageParams
@@ -523,6 +525,8 @@ export const MESSAGE_SAMPLES: { [K in keyof MessageParams]: MessageParams[K] } =
   "payrollFunding.cumulative": {"count": 2},
   "payrollFunding.shortfall": {"amount": "100"},
   "payrollFunding.runRequires": {"run": "run-1", "required": "100", "cumulative": "200"},
+  "cashout.feeWarning": { percent: "6.00", threshold: "5" },
+  "cashout.error": { reason: "network timeout" },
 };
 
 /** Every key, in catalog order. Used by the snapshot suite and the CI check. */

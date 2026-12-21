@@ -41,6 +41,7 @@ import {
   loadBulkActionRecords,
   streamActionHistory,
 } from "@/lib/payroll/bulk-action";
+import CashOutPanel from "@/components/CashOutPanel";
 
 function fmtUnits(value: bigint, meta?: AssetMeta | null): string {
   return meta ? `${formatAmount(value, meta.decimals)} ${meta.code}` : value.toString();
@@ -482,6 +483,18 @@ export default function StreamDetailClient({
           }
           sourceHint={{ code: assetMeta?.code, native: sourceIsNativeXlm }}
           suggestedAmountStroops={available}
+        />
+      )}
+
+      {isRecipient && isStreaming && (
+        <CashOutPanel
+          streamId={stream.id}
+          availableAmount={available !== null ? available.toString() : ""}
+          assetCode={assetMeta?.code}
+          onCashOut={async (anchor, amt) => {
+            setStatus(`Cash-out to ${anchor} for ${amt} submitted.`);
+            await engineRef.current?.refresh();
+          }}
         />
       )}
 

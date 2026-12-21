@@ -12,6 +12,7 @@ import type { MessageKey } from "./en";
  */
 export const COGNATE_KEYS = [
   "brand.name",
+  "cashout.anchorLabel",
   "chrome.networkLive",
   "chrome.networkText",
   "home.kicker",

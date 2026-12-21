@@ -1011,5 +1011,52 @@ describe("route a11y coverage inventory (#842)", () => {
     const ids = violations.map((v) => v.id);
     assert.ok(ids.includes("heading-order"), `Expected heading-order, got ${ids.join(", ")}`);
     assert.ok(ids.includes("region"), `Expected region, got ${ids.join(", ")}`);
+
+});
+});
+
+// ===========================================================================
+// 11. CashOutPanel
+// ===========================================================================
+describe("CashOutPanel", () => {
+  test("passes WCAG 2.1 AA", async () => {
+    const html = withLayout(`
+<main class="wrap">
+  <section class="card" aria-labelledby="cashout-heading-42">
+    <h2 id="cashout-heading-42">Cash out to fiat</h2>
+    <p class="muted">Convert your accrued stream balance to fiat through a regulated anchor.</p>
+    <div class="row">
+      <div>
+        <label for="cashout-amount-42">Amount to cash out</label>
+        <input id="cashout-amount-42" type="text" value="6000000000" />
+        <span id="cashout-amount-hint-42" class="sr-only">Defaults to your full available balance.</span>
+      </div>
+      <div>
+        <label for="cashout-anchor-42">Anchor</label>
+        <select id="cashout-anchor-42">
+          <option value="anchor-a.example">Anchor A — Anchor fee 0.01</option>
+        </select>
+      </div>
+    </div>
+    <p class="warn" role="note">This anchor charges 6.00% — above the 5% warning threshold.</p>
+    <p class="muted">Identity verification and bank details are collected by the anchor, not by StreamPay.</p>
+    <p role="status" aria-live="polite">Ready to cash out.</p>
+    <div>
+      <button type="button" aria-describedby="cashout-start-hint-42">Start cash-out</button>
+      <span id="cashout-start-hint-42" class="sr-only">6000000000 XLM</span>
+    </div>
+    <section aria-labelledby="cashout-timeline-42">
+      <h3 id="cashout-timeline-42">Cash-out progress</h3>
+      <ol>
+        <li aria-current="step"><span aria-hidden="true">●</span>Initiated</li>
+        <li><span aria-hidden="true">○</span>Identity verification (anchor)</li>
+        <li><span aria-hidden="true">○</span>Quote received</li>
+        <li><span aria-hidden="true">○</span>Completed</li>
+      </ol>
+    </section>
+  </section>
+</main>`);
+    const violations = await runAxe(html);
+    assertNoViolations(violations, "CashOutPanel");
   });
 });
