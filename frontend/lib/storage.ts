@@ -6,7 +6,7 @@
  * reloads without a chain scan for returning users. Keys are scoped by
  * network and wallet address — ids from testnet never show up on publicnet.
  */
-const NETWORK_LABEL =
+export const NETWORK_LABEL =
   process.env.NEXT_PUBLIC_NETWORK === "PUBLIC" ? "public" : "testnet";
 
 /**
