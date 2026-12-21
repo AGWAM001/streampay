@@ -10,6 +10,8 @@ This document provides a complete incident response drill for StreamPay, execute
 
 **Note**: All drill scripts have been created and are ready for execution. Due to a 502 error from the Stellar testnet during contract deployment, actual drill execution is pending. When the testnet is stable, run `./scripts/run_all_drills.sh <contract_id> <token_id>` to execute all scenarios.
 
+**Preparation**: For key-compromise response specifically, rehearse the human procedures with the paper tabletop pack in [`docs/tabletop/key-compromise.md`](./tabletop/key-compromise.md) before running any live drill.
+
 ---
 
 ## Overview
@@ -1006,6 +1008,7 @@ After each drill execution, complete a post-mortem:
 
 ## References
 
+- [Key-Compromise Tabletop Exercise Pack](tabletop/key-compromise.md)
 - [StreamPay Architecture](ARCHITECTURE.md)
 - [StreamPay README](../README.md)
 - [Stellar Soroban Documentation](https://developers.stellar.org/docs/build/soroban)

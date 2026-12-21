@@ -11,6 +11,13 @@ complete.
 For a *suspected* (not confirmed) compromise, run containment steps 1–4
 anyway — a rotation on a healthy key is cheap; a missed rotation is not.
 
+Rehearse this template before you need it: the facilitator-led tabletop pack in
+[`docs/tabletop/key-compromise.md`](./tabletop/key-compromise.md) (with
+[`docs/tabletop/facilitator-notes.md`](./tabletop/facilitator-notes.md)) walks
+the responder roles through timed scenarios that use only the procedures
+documented here and in the rotation runbook — a paper exercise, no real keys
+or transactions.
+
 ---
 
 ## Metadata
