@@ -165,6 +165,12 @@ export interface Sep38Quote {
   feeTotal?: string;
   feeAsset?: string;
   fetchedAt: number;
+  /**
+   * Anchor server time from the response `Date` header, when present.
+   * Rate-lock countdowns anchor to this (plus monotonic elapsed) instead
+   * of the naive local clock; absent means untrusted-clock margins apply.
+   */
+  serverTimeMs?: number;
 }
 
 export interface Sep38QuoteRequest {
@@ -352,6 +358,8 @@ export class AnchorLiveClient {
       );
     }
     const fee = (data.fee ?? {}) as Record<string, unknown>;
+    const dateHeader = res.headers?.get?.("date");
+    const serverTimeMs = dateHeader ? Date.parse(dateHeader) : NaN;
     return {
       source: "live_anchor",
       id: data.id,
@@ -365,6 +373,7 @@ export class AnchorLiveClient {
       feeTotal: typeof fee.total === "string" ? fee.total : undefined,
       feeAsset: typeof fee.asset === "string" ? fee.asset : undefined,
       fetchedAt: this.now(),
+      serverTimeMs: Number.isFinite(serverTimeMs) ? serverTimeMs : undefined,
     };
   }
 

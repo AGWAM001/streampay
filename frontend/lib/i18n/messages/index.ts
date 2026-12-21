@@ -123,6 +123,19 @@ export interface MessageParams {
   "fx.introStream": { streamId: string; sendAsset: string };
   "fx.derived": { minReceived: string; tolerance: string; status: string };
   "fx.signingAllowed": { deviation: string; minReceived: string };
+  "fx.rateLock.disclaimerFirm": { anchor: string };
+  "fx.rateLock.disclaimerIndicative": { anchor: string };
+  "fx.rateLock.claimFixed": { amount: string; asset: string };
+  "fx.rateLock.estimate": { buyAmount: string; buyAsset: string; price: string };
+  "fx.rateLock.countdown": { seconds: number; expiresAt: string };
+  "fx.rateLock.diff": {
+    oldPrice: string;
+    newPrice: string;
+    deltaBps: string;
+    oldBuyAmount: string;
+    newBuyAmount: string;
+    buyDelta: string;
+  };
   "fx.signingBlocked": { reason: string };
   "fx.repreview": { amount: string };
   "offramp.intro": { streamId: string };
@@ -171,6 +184,7 @@ export interface MessageParams {
   "screening.notePrefix": { note: string };
   "screening.currentDispositionNote": { kind: string };
   "screening.footerNote": { days: number };
+  "screeningHook.block": { contact: string };
   "trustline.wrongNetwork": { network: string };
   "trustline.failed": { message: string };
   "trustline.unauthorizedAfter": { code: string };
@@ -362,6 +376,23 @@ export const MESSAGE_SAMPLES: { [K in keyof MessageParams]: MessageParams[K] } =
   "fx.introStream": { streamId: "42", sendAsset: "USDC" },
   "fx.derived": { minReceived: "900", tolerance: "50", status: "Confirmed" },
   "fx.signingAllowed": { deviation: "12", minReceived: "900" },
+  "fx.rateLock.disclaimerFirm": { anchor: "Example Anchor" },
+  "fx.rateLock.disclaimerIndicative": { anchor: "Example Anchor" },
+  "fx.rateLock.claimFixed": { amount: "1000000000", asset: "USDC" },
+  "fx.rateLock.estimate": {
+    buyAmount: "153846.15",
+    buyAsset: "iso4217:NGN",
+    price: "0.00065",
+  },
+  "fx.rateLock.countdown": { seconds: 119, expiresAt: "2023-11-14T22:15:20.000Z" },
+  "fx.rateLock.diff": {
+    oldPrice: "0.00065",
+    newPrice: "0.000663",
+    deltaBps: "200",
+    oldBuyAmount: "153846.15",
+    newBuyAmount: "150829.60",
+    buyDelta: "-3016.55",
+  },
   "fx.signingBlocked": { reason: "deviation" },
   "fx.repreview": { amount: "1000" },
   "offramp.intro": { streamId: "42" },
@@ -410,6 +441,7 @@ export const MESSAGE_SAMPLES: { [K in keyof MessageParams]: MessageParams[K] } =
   "screening.notePrefix": { note: "Reviewed" },
   "screening.currentDispositionNote": { kind: "acknowledged" },
   "screening.footerNote": { days: 30 },
+  "screeningHook.block": { contact: "compliance@example.com" },
   "trustline.wrongNetwork": { network: "Testnet" },
   "trustline.failed": { message: "Rejected." },
   "trustline.unauthorizedAfter": { code: "USDC" },

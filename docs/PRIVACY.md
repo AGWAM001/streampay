@@ -114,6 +114,10 @@ Stellar ledger history, Soroban contract state, stream parameters, and emitted c
 - **Off-chain travel-rule packets** (`frontend/lib/travel-rule.ts`, see [TRAVEL_RULE.md](TRAVEL_RULE.md)): Originator/beneficiary metadata (names, postal addresses, national IDs, institution names/LEIs) is strictly off-chain and operator-managed. StreamPay stores none of it on-chain, in transaction memos/events, or in OpenTelemetry traces; packets correlate with streams solely via `stream_id` and `tx_hash`.
 - **Template analytics cohort suppression** (`indexer/src/analytics/`, see [ANALYTICS.md](ANALYTICS.md)): Template adoption and outcome views aggregate by `(template_id, template_version, token)` only with no sender or recipient address dimensions. Cohorts below the small-cohort suppression threshold (`ANALYTICS_COHORT_MIN_SIZE`, default `5`) return an explicit `suppressed: true` marker rather than raw counts or zeroes that could leak small-group activity.
 
+## 7. Operator Screening Hook Data
+
+- **Screening hook** (`frontend/lib/compliance/screening-hook.ts`, see [SCREENING.md](./SCREENING.md)): when an operator configures a screening proxy, only the counterparty's public address, its type (account/contract), and the context (create/claim) are sent to that operator-chosen provider. No names, emails, memos, or other PII are sent; amounts are sent only when the operator explicitly enables them, against the documented warning. Results are held in session component state only and are not persisted by the hook, logged to telemetry, or written onchain. With no proxy configured (the default), no screening call is made. The provider credential never enters the client bundle; it lives behind the operator proxy.
+
 ---
 
 ## Related documentation

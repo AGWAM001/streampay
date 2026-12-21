@@ -97,11 +97,42 @@ Response:
 ```
 
 ### Phase 3: SEP-10 Stellar Authentication
-The client authenticates their Stellar account by signing a cryptographic challenge transaction (SEP-10):
-```http
-GET /auth?account=G_RECIPIENT_ADDRESS HTTP/1.1
-```
-The Anchor returns a challenge XDR; the client signs it with the recipient's private key and exchanges it for a JWT bearer token.
+
+Implemented by `Sep10AuthClient` in `frontend/lib/offramp/sep10.ts`
+(anchor-agnostic; discovery values come from the SEP-1 stellar.toml
+`WEB_AUTH_ENDPOINT` and `SIGNING_KEY`):
+
+1. `GET {WEB_AUTH_ENDPOINT}?account=G...` returns a challenge
+   transaction XDR plus the anchor's declared `network_passphrase`.
+2. The challenge is verified **before any signing prompt** and
+   fail-closed: declared passphrase matches the connected network;
+   transaction source is the SEP-1 `SIGNING_KEY`; sequence number is 0
+   (the signed challenge can never be submitted); finite, sane,
+   unexpired time bounds spanning at most one hour; first operation is
+   `manageData` sourced from the user's account named
+   `<home-domain> auth` with a 64-character base64 nonce; the only
+   permitted subsequent operation is the SEP-10 `web_auth_domain`
+   manageData from the signing key; and the anchor's own signature on
+   the challenge verifies. Any deviation is a typed `Sep10Error` and
+   nothing is signed.
+3. The verified challenge is signed through the existing wallet
+   adapter (`frontend/lib/wallet-adapter.ts`) — StreamPay never
+   handles a raw secret key. Contract (C...) accounts fail with a
+   typed `unsupported_account` error until a wallet path genuinely
+   supports SEP-10 signing for them. The returned XDR must hash to
+   the same transaction that was verified.
+4. The signed challenge is exchanged (`POST {WEB_AUTH_ENDPOINT}`) for
+   a JWT. The token is kept **in memory only** — never in
+   `localStorage`/`sessionStorage`, a URL, or a log line — bound to
+   the authenticated account (dropped on account switch), refreshed
+   single-flight on expiry or a 401 from an authenticated request,
+   and given a conservative 15-minute local TTL when the anchor omits
+   the `exp` claim. Discovery is cached for at most five minutes and
+   force-refreshed once on a signing-key mismatch, so `SIGNING_KEY`
+   rotation does not pin a stale key.
+
+KYC, fiat payout, and custody remain entirely inside the anchor's
+hosted flow; this client only proves account control.
 
 ### Phase 4: Initiate SEP-24 Interactive Off-Ramp
 The recipient client submits the off-ramp intent:

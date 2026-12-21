@@ -1539,3 +1539,25 @@ monotonic-projection rule as the rest of the row, and the routing never enters
 stream detail page reads the `refund_target` view and warns when the answer
 differs from the sender, which is the only signal the contract gives — the view
 resolves the fallback rather than reporting an absent key.
+
+## 21. Operator screening hook (offchain, optional)
+
+Terms used in this section: [screening hook](./GLOSSARY.md#screening-hook).
+
+The frontend carries an optional, operator-configured screening hook
+(#804, [SCREENING.md](./SCREENING.md)): when the operator configures a
+proxy URL, the counterparty's public address is screened at
+stream-creation time (the same hook serves claim surfaces) and an
+allow / review / block outcome gates **this UI only**. StreamPay performs
+no KYC and makes no sanctions determination; the outcome never alters
+contract behaviour, storage, or events, and the contract stays usable
+through any other client. Disabled by default — no proxy, no call.
+Provider failures follow the operator's explicit fail mode (fail-closed
+by default when enabled, warn-only only when chosen), shown in the UI.
+Only the public address is sent (amounts only on explicit operator
+opt-in); the provider credential lives behind the operator proxy,
+server-side, never in the client bundle; results are session-only and
+stale results are discarded when the address changes. Rejected
+alternative: an onchain blocklist — it would make a policy list part of
+protocol state, contrary to the anti-brick invariant that withdrawals and
+refunds remain available.

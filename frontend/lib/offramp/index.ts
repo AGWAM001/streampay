@@ -18,3 +18,13 @@ export {
   type Sep24Transaction,
   type Sep24TransactionStatus,
 } from "./sep24.ts";
+export {
+  Sep10AuthClient,
+  Sep10Error,
+  sep10DiscoveryFromSep1,
+  verifySep10Challenge,
+  type Sep10Discovery,
+  type Sep10ErrorCode,
+  type Sep10Signer,
+  type VerifiedSep10Challenge,
+} from "./sep10.ts";

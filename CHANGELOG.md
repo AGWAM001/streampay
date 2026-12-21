@@ -10,6 +10,22 @@ interface: they are only ever appended to, never renumbered or reused.
 ## [Unreleased]
 
 ### Added
+- Sanctions-screening integration hooks (#804): optional, disabled-by-default
+  bring-your-own-provider screening at stream creation via an operator
+  proxy; only public addresses are sent, results are session-only, and
+  provider failures follow an explicit fail-closed (default) or warn-only
+  mode. StreamPay performs no KYC and makes no sanctions determination.
+  See `docs/SCREENING.md`.
+- SEP-10 web authentication client (#770): fail-closed challenge
+  verification before signing, memory-only JWT with single-flight refresh,
+  typed errors, and no raw secret-key handling.
+- Reproducible periodic regulatory activity reports (#806): deterministic
+  indexer report bundle with manifest, coverage gaps, per-asset totals, and
+  reconciliation status. See `docs/REGULATORY_REPORTS.md`.
+- FX rate-lock windows (#798): expiry-safe claim-planning state machine
+  with anchor-provided expiry, re-quote diff confirmation, and explicit
+  copy that any rate lock is the anchor's, not StreamPay's. See
+  `docs/FX_RATE_LOCK.md`.
 - Payroll run lifecycle (#779): draft → validated → approved → executing →
   completed/partially-failed with guarded transitions, line-level validation
   reusing `lib/stream-validation.ts` and `lib/batch.ts`, per-asset bigint

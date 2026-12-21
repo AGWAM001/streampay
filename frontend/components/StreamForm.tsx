@@ -40,6 +40,8 @@ import {
   streamDraftStorageKey,
 } from "@/lib/stream-draft";
 import RecipientBookPicker from "@/components/RecipientBookPicker";
+import ScreeningGateNotice from "@/components/ScreeningGateNotice";
+import { useScreeningGate } from "@/lib/compliance/use-screening-gate";
 import { useOptionalWallet } from "@/lib/wallet-context";
 import {
   recordTemplateRecent,
@@ -331,6 +333,13 @@ export default function StreamForm({
   // like any other address.
   const senderMultisig = useMultisig(sender);
   const recipientMultisig = useMultisig(args.recipient);
+
+  // Optional operator screening hook (#804): disabled unless the operator
+  // configured a proxy; outcome gates this UI only, never the contract.
+  const screening = useScreeningGate({
+    address: args.recipient,
+    context: "create",
+  });
 
   // The deposit field is locale-aware text, not `type="number"`: an HTML number
   // input means a German keyboard's comma can never be typed, and a field that
@@ -696,6 +705,7 @@ export default function StreamForm({
     e.preventDefault();
     setPolicyError(null);
     setBandError(null);
+    if (!screening.decision.canProceed) return;
 
     if (!depositParse.ok) {
       const invalidFields = validateStreamForm(
@@ -1283,6 +1293,7 @@ export default function StreamForm({
                 : t("form.contractRecipient")}
             </p>
           )}
+          <ScreeningGateNotice config={screening.config} state={screening.state} />
         </div>
       </div>
 
@@ -1544,7 +1555,7 @@ export default function StreamForm({
         </div>
       )}
 
-      <button type="submit" disabled={busy} aria-busy={busy || undefined}>
+      <button type="submit" disabled={busy || !screening.decision.canProceed} aria-busy={busy || undefined}>
         {busy && (
           <span className="spinner" aria-hidden="true" style={{ marginRight: "0.5rem" }}>
             {"◌"}

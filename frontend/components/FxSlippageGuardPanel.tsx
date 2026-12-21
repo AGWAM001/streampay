@@ -12,6 +12,21 @@ import {
   fetchSep38IndicativeQuote,
   formatIndicativeFxDisplay,
 } from "../lib/sep38-fx";
+import FxRateLockPanel from "./FxRateLockPanel";
+import {
+  abandonRateLock,
+  anchorServerClock,
+  applyQuote,
+  applyRequote,
+  confirmRequote,
+  createRateLockPlan,
+  evaluateRateLock,
+  monotonicNowMs,
+  rejectRequote,
+  type RateLockQuote,
+  type RateLockState,
+  type ServerClockAnchor,
+} from "../lib/fx-rate-lock";
 import {
   checkSlippageAtSigning,
   confirmSlippagePreview,
@@ -79,6 +94,10 @@ export default function FxSlippageGuardPanel({
   const [indicativeUrl, setIndicativeUrl] = useState("");
   const [indicativeName, setIndicativeName] = useState("");
   const [indicativeLabel, setIndicativeLabel] = useState<string | null>(null);
+  const [rateLock, setRateLock] = useState<RateLockState | null>(null);
+  const [rateClock, setRateClock] = useState<ServerClockAnchor | null>(null);
+  const [pendingSep38Quote, setPendingSep38Quote] =
+    useState<Sep38Quote | null>(null);
 
   // Keep the send amount following the live stream balance until the user
   // edits it by hand; a manual edit is never overwritten by a chain refresh.
@@ -143,16 +162,91 @@ export default function FxSlippageGuardPanel({
         sellAmount: sellAmountDecimal.trim(),
       });
       const smallest = decimalToSmallestUnits(quote.buyAmount, decimals);
+      // Rate-lock window (#798): first quote opens it; a later fetch is an
+      // explicit re-quote staged behind a diff confirmation, so the
+      // conversion estimate never changes silently.
+      const clock = anchorServerClock({
+        serverTimeMs: quote.serverTimeMs ?? quote.fetchedAt,
+        monotonicMs: monotonicNowMs(),
+        trusted: quote.serverTimeMs != null,
+      });
+      const lockQuote: RateLockQuote = {
+        id: quote.id,
+        anchorName: anchorConfig.homeDomain,
+        firm: true,
+        sellAsset: quote.sellAsset,
+        buyAsset: quote.buyAsset,
+        price: quote.price,
+        sellAmount: quote.sellAmount,
+        buyAmount: quote.buyAmount,
+        quotedAtMs: quote.serverTimeMs ?? quote.fetchedAt,
+        expiresAtMs: Date.parse(quote.expiresAt),
+      };
+      setRateClock(clock);
+      if (rateLock?.activeQuote) {
+        setRateLock(applyRequote(rateLock, lockQuote, clock, monotonicNowMs()));
+        setPendingSep38Quote(quote);
+        return;
+      }
+      const claimAmount =
+        sendAmount != null && sendAmount > 0n
+          ? sendAmount
+          : /^\d+$/.test(sendAmountInput.trim())
+            ? BigInt(sendAmountInput.trim())
+            : 0n;
+      setRateLock(
+        applyQuote(
+          createRateLockPlan({
+            streamAsset: sendAsset,
+            claimAmountSmallestUnits: claimAmount,
+          }),
+          lockQuote,
+          clock,
+          monotonicNowMs()
+        )
+      );
       setLiveQuote(quote);
       setPreviewReceiveInput(smallest.toString());
       const code = buyAssetId.trim().split(":")[1];
       if (code) setReceiveAsset(code);
     } catch (err) {
-      setLiveQuote(null);
+      // A failed re-quote keeps the existing window/estimate untouched.
+      if (!rateLock?.activeQuote) setLiveQuote(null);
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setFetchingQuote(false);
     }
+  }
+
+  function handleConfirmRequote() {
+    if (!rateLock || !rateClock || !pendingSep38Quote) return;
+    setError(null);
+    setCheckResult(null);
+    try {
+      const decimals = Number(receiveDecimals);
+      const smallest = decimalToSmallestUnits(pendingSep38Quote.buyAmount, decimals);
+      setRateLock(confirmRequote(rateLock, rateClock, monotonicNowMs()));
+      setLiveQuote(pendingSep38Quote);
+      setPendingSep38Quote(null);
+      setPreviewReceiveInput(smallest.toString());
+      setGuard((prev) => (prev ? updatePreviewedQuote(prev, smallest) : prev));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  function handleRejectRequote() {
+    if (!rateLock || !rateClock) return;
+    setRateLock(rejectRequote(rateLock, rateClock, monotonicNowMs()));
+    setPendingSep38Quote(null);
+  }
+
+  function handleAbandonRateLock() {
+    // No quote/diff/confirmation leaks into the next claim plan.
+    setRateLock((prev) => (prev ? abandonRateLock(prev) : prev));
+    setPendingSep38Quote(null);
+    setLiveQuote(null);
+    setGuard((prev) => (prev ? { ...prev, confirmed: false } : prev));
   }
 
   function handleRePreview() {
@@ -208,6 +302,19 @@ export default function FxSlippageGuardPanel({
 
   function handleSimulateSigning() {
     setError(null);
+    // Expiry-safe gate (#798): an expired or unconfirmed re-quoted window
+    // cannot proceed to the conversion/signing step.
+    if (flowType === "sep38_quote" && rateLock?.activeQuote && rateClock) {
+      const evaluation = evaluateRateLock(rateLock, rateClock, monotonicNowMs());
+      if (!evaluation.canProceed) {
+        setError(
+          evaluation.reason === "requote_unconfirmed"
+            ? t("fx.rateLock.blockedUnconfirmed")
+            : t("fx.rateLock.blockedExpired")
+        );
+        return;
+      }
+    }
     if (!guard) {
       setError("Load a quote preview first, then confirm the bound.");
       return;
@@ -337,6 +444,17 @@ export default function FxSlippageGuardPanel({
                   {t("anchor.userEntered")}
                 </p>
               )}
+              {rateLock?.activeQuote && rateClock ? (
+                <FxRateLockPanel
+                  state={rateLock}
+                  clock={rateClock}
+                  onRequote={handleFetchLiveQuote}
+                  onConfirmRequote={handleConfirmRequote}
+                  onRejectRequote={handleRejectRequote}
+                  onAbandon={handleAbandonRateLock}
+                  requoting={fetchingQuote}
+                />
+              ) : null}
             </>
           ) : (
             <p className="muted" style={{ marginTop: "0.75rem" }}>
@@ -403,6 +521,8 @@ export default function FxSlippageGuardPanel({
             onChange={(e) => {
               setPreviewReceiveInput(e.target.value);
               setLiveQuote(null);
+              setRateLock(null);
+              setPendingSep38Quote(null);
             }}
           />
         </label>

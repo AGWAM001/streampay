@@ -1,0 +1,127 @@
+{
+  "asset_volumes": [
+    {
+      "asset": "CASSETA",
+      "cancellations": "0",
+      "claimed": "2500000",
+      "funded": "10000000",
+      "pauses": "0",
+      "policy_events_in_period": 0,
+      "refunded": "0",
+      "resumes": "0",
+      "settled": "0",
+      "streams_created": "1",
+      "withdrawals": "1"
+    },
+    {
+      "asset": "CASSETB",
+      "cancellations": "1",
+      "claimed": "0",
+      "funded": "5000000",
+      "pauses": "0",
+      "policy_events_in_period": 1,
+      "refunded": "4000000",
+      "resumes": "0",
+      "settled": "1000000",
+      "streams_created": "1",
+      "withdrawals": "0"
+    }
+  ],
+  "data_sources": [
+    "indexer event journal (events table)"
+  ],
+  "generated_at": "2027-01-01T00:00:00.000Z",
+  "generated_at_basis": "operator_pinned_input",
+  "governance_changes": [
+    {
+      "asset": "CASSETB",
+      "category": "policy",
+      "contract_id": "CADMIN",
+      "ledger": 120,
+      "ledger_closed_at": "2026-12-03T00:00:05.000Z",
+      "name": "policy_asset_executed",
+      "tx_hash": "dddd"
+    },
+    {
+      "category": "governance",
+      "contract_id": "CCORE",
+      "ledger": 130,
+      "ledger_closed_at": "2026-12-04T00:00:05.000Z",
+      "name": "contract_frozen_state_changed",
+      "tx_hash": "eeee"
+    },
+    {
+      "category": "governance",
+      "contract_id": "CCORE",
+      "ledger": 140,
+      "ledger_closed_at": "2026-12-05T00:00:05.000Z",
+      "name": "contract_frozen_state_changed",
+      "tx_hash": "ffff"
+    },
+    {
+      "category": "governance",
+      "contract_id": "CADMIN",
+      "ledger": 150,
+      "ledger_closed_at": "2026-12-06T00:00:05.000Z",
+      "name": "governance_action_executed",
+      "tx_hash": "gggg"
+    }
+  ],
+  "incident_events": [
+    {
+      "contract_id": "CCORE",
+      "frozen": true,
+      "ledger": 130,
+      "ledger_closed_at": "2026-12-04T00:00:05.000Z",
+      "name": "contract_frozen_state_changed",
+      "tx_hash": "eeee"
+    },
+    {
+      "contract_id": "CCORE",
+      "frozen": false,
+      "ledger": 140,
+      "ledger_closed_at": "2026-12-05T00:00:05.000Z",
+      "name": "contract_frozen_state_changed",
+      "tx_hash": "ffff"
+    }
+  ],
+  "known_gaps": [
+    "coverage gap: range starts at ledger 90, before certified history start 95; events in [90, 94] may be missing",
+    "coverage gap: range ends at ledger 200, past indexed-through ledger 180; events in [181, 200] are not yet indexed",
+    "governance coverage gap: range starts at ledger 90, before governance ingestion began at ledger 95; governance events in [90, 94] may be missing"
+  ],
+  "ledger_range": {
+    "from_ledger": 90,
+    "to_ledger": 200
+  },
+  "period": {
+    "first_event_closed_at": "2026-12-01T00:00:05.000Z",
+    "last_event_closed_at": "2026-12-07T00:00:05.000Z"
+  },
+  "reconciliation": {
+    "differences": [],
+    "source": "analytics_accrual_buckets",
+    "status": "matched"
+  },
+  "schema": "streampay.regulatory-activity-report/v1",
+  "stream_counts": {
+    "events_total": 8,
+    "governance_events": 4,
+    "incident_events": 2,
+    "streams_cancelled": 1,
+    "streams_created": 2,
+    "streams_paused": 0,
+    "streams_resumed": 0,
+    "withdrawals": 1
+  },
+  "template": {
+    "id": "streampay.periodic-activity",
+    "sections": [
+      "asset_volumes",
+      "governance_changes",
+      "incident_events",
+      "stream_counts"
+    ],
+    "version": "1.0.0"
+  }
+}

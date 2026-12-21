@@ -264,6 +264,29 @@ and funnel rows carry the same flag while their cohort period is open. Source:
 [ANALYTICS.md](./ANALYTICS.md#cohort-analytics),
 `indexer/src/analytics/store.ts`.
 
+### Rate-lock window
+
+A time-boxed quote window a recipient holds while planning a
+[claim](#claim) conversion, obtained from a user-selected SEP-38 anchor.
+The window's expiry is anchor-provided; streampay never guarantees a
+rate — a firm lock, if any, is the anchor's, and an indicative window
+locks nothing. After expiry, conversion requires an explicit re-quote
+with the rate diff confirmed. Source:
+[FX_RATE_LOCK.md](./FX_RATE_LOCK.md), `frontend/lib/fx-rate-lock.ts`.
+### Screening hook
+
+The optional, operator-configured integration point (#804) that asks an
+operator-chosen screening provider about a counterparty's public address at
+[stream](#stream)-creation or [claim](#claim) time and surfaces an
+allow / review / block outcome in the frontend. StreamPay itself performs
+no KYC, maintains no sanctions list, and makes no sanctions determination;
+a block is operator policy in that deployment's UI only and never alters
+onchain contract behaviour. Disabled by default (no proxy configured, no
+call made); when enabled, provider failures follow the operator's explicit
+fail-closed (default) or warn-only mode. Only the public address is sent;
+results are session-only. Source: [SCREENING.md](./SCREENING.md),
+`frontend/lib/compliance/screening-hook.ts`.
+
 ### ScVal
 
 `ScVal` is Stellar's XDR value type: the single tagged-union encoding every

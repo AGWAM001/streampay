@@ -1,0 +1,35 @@
+{
+  "counts": {
+    "duplicates_dropped": 0,
+    "events_in_range": 8
+  },
+  "coverage": {
+    "complete_history_start_ledger": 95,
+    "gaps": [
+      "coverage gap: range starts at ledger 90, before certified history start 95; events in [90, 94] may be missing",
+      "coverage gap: range ends at ledger 200, past indexed-through ledger 180; events in [181, 200] are not yet indexed",
+      "governance coverage gap: range starts at ledger 90, before governance ingestion began at ledger 95; governance events in [90, 94] may be missing"
+    ],
+    "governance_ingestion_start_ledger": 95,
+    "indexed_through_ledger": 180,
+    "journal_floor_ledger": 95
+  },
+  "data_sources": [
+    "indexer event journal (events table)"
+  ],
+  "generated_at": "2027-01-01T00:00:00.000Z",
+  "generated_at_basis": "operator_pinned_input",
+  "include_addresses": false,
+  "input_fingerprint_sha256": "e8331b61b78dca48f6262b296e90ef425cb2252afa5855f3b240a16feb2d985a",
+  "ledger_range": {
+    "from_ledger": 90,
+    "to_ledger": 200
+  },
+  "reconciliation_status": "matched",
+  "report_sha256": "432fe14933365a32f95f4e3080ded48e359b8896d68071a516b93826de4e6667",
+  "schema": "streampay.regulatory-activity-manifest/v1",
+  "template": {
+    "id": "streampay.periodic-activity",
+    "version": "1.0.0"
+  }
+}
