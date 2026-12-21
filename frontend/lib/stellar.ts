@@ -1143,6 +1143,11 @@ export async function fetchAssetMeta(token: string): Promise<AssetMeta> {
 export function clearAssetMetaCache(): void {
   assetMetaCache.clear();
   pendingMetaRequests.clear();
+  // Also invalidate the extended metadata cache (issue #864) so a network
+  // switch gets fresh extended facts (issuer, home domain, trustline status).
+  import("./asset-meta").then(({ clearExtendedAssetMetaCache }) => {
+    clearExtendedAssetMetaCache();
+  }).catch(() => {/* non-critical */});
 }
 
 /** Read-only view of one stream. */
