@@ -42,6 +42,7 @@ import {
   streamActionHistory,
 } from "@/lib/payroll/bulk-action";
 import CashOutPanel from "@/components/CashOutPanel";
+import StreamSepPanels from "./StreamSepPanels";
 
 function fmtUnits(value: bigint, meta?: AssetMeta | null): string {
   return meta ? `${formatAmount(value, meta.decimals)} ${meta.code}` : value.toString();
@@ -497,6 +498,14 @@ export default function StreamDetailClient({
           }}
         />
       )}
+
+      <StreamSepPanels
+        stream={stream}
+        available={available}
+        assetMeta={assetMeta}
+        sourceIsNativeXlm={sourceIsNativeXlm}
+        isRecipient={isRecipient}
+      />
 
       {(isSender || (isRecipient && stream.cancelable)) && isStreaming && (
         <section className="card" aria-labelledby={cancelHeadingId}>

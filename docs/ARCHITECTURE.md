@@ -1561,3 +1561,29 @@ stale results are discarded when the address changes. Rejected
 alternative: an onchain blocklist — it would make a policy list part of
 protocol state, contrary to the anti-brick invariant that withdrawals and
 refunds remain available.
+
+## 22. Anchor payout (SEP-31/SEP-38) and SEP-7 links
+
+Cross-border payout (#1013) is a frontend-only, non-custodial flow:
+SEP-1 `stellar.toml` discovery fails closed (unsupported anchor, asset, or
+country blocks the flow), a SEP-38 firm quote carries rate, fees, and an
+expiry countdown, and SEP-31 transaction creation requires explicit user
+confirmation of recipient, amount, rate, fees, and anchor. StreamPay never
+auto-signs or holds funds; the anchor's payment instructions are returned
+for the user's own wallet signature. Status
+(pending_sender/pending_stellar/pending_receiver/completed/error/refunded)
+is polled with exponential backoff and shown as a timeline; completion is
+only ever shown on anchor-confirmed `completed`, and error/refund states
+link to anchor support. KYC fields are limited to those the anchor
+declares, are sent only to the anchor, and are redacted from logs and
+excluded from indexer payloads (pinned by test). Without a configured
+anchor domain the panel is honestly unavailable; testnet is labelled.
+
+SEP-7 claim/invoice links (#1014) are intent-only: the
+`web+stellar:tx` URI carries contract, stream id, claimable snapshot,
+asset, network passphrase, message, and callback — never secrets, session
+tokens, or signed XDR. Opening a link re-reads live state, re-validates,
+and requires explicit confirmation before anything is built or signed.
+Claimable drift beyond 5% marks a link stale (fully claimed/cancelled is
+invalid) with regeneration from fresh state; QR rendering is local
+(`uqr`) with a copy fallback for dense payloads.
