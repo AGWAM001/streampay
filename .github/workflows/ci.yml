@@ -775,11 +775,11 @@ jobs:
 
       - name: "[sdk:mobile] Kotlin generated-binding compile smoke"
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.paths.outputs.sdk == 'true' }}
-        run: sdks/mobile/scripts/smoke-kotlin.sh
+        run: bash sdks/mobile/scripts/smoke-kotlin.sh
 
       - name: "[sdk:mobile] Swift generated-binding compile smoke"
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.paths.outputs.sdk == 'true' }}
-        run: sdks/mobile/scripts/smoke-swift.sh
+        run: bash sdks/mobile/scripts/smoke-swift.sh
 
   frontend:
     name: Frontend — lint / typecheck / tests / build / audit / CLI parity
