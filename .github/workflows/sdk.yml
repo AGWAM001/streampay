@@ -206,7 +206,7 @@ jobs:
           echo "/opt/kotlinc/bin" >> "$GITHUB_PATH"
 
       - name: Kotlin generated-binding compile smoke
-        run: sdks/mobile/scripts/smoke-kotlin.sh
+        run: bash sdks/mobile/scripts/smoke-kotlin.sh
 
       - name: Swift generated-binding compile smoke
-        run: sdks/mobile/scripts/smoke-swift.sh
+        run: bash sdks/mobile/scripts/smoke-swift.sh
