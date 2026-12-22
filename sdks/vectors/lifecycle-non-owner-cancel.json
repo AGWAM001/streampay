@@ -1,7 +1,7 @@
 {
   "schema": "streampay-vector/v1",
   "name": "lifecycle-non-owner-cancel",
-  "specFingerprint": "b9e8546ba8fafd32f26676755f4ae3d2f5004917a5242ec7d42c18030377a527",
+  "specFingerprint": "56e9d11d56ad150e60bf9ef50a72036eaebbb2b1a339ebe7604bda8ad9039ceb",
   "preconditions": [
     "intent 1 Pending",
     "caller is recipient, not sender"

@@ -70,6 +70,10 @@
       "value": 100,
       "type": "u32"
     },
+    "MAX_FREEZE_SECONDS": {
+      "value": 604800,
+      "type": "u64"
+    },
     "MAX_MIGRATION_BATCH_SIZE": {
       "value": 50,
       "type": "u32"
@@ -801,6 +805,15 @@
       "returns": "bool",
       "error": null,
       "mutating": false,
+      "contract": "core"
+    },
+    {
+      "name": "frozen_until",
+      "doc": "Ledger timestamp at which the emergency freeze auto-expires (0 = none recorded).\nEarned funds are claimable again by this time at the latest (issue #1015).",
+      "args": [],
+      "returns": "u64",
+      "error": null,
+      "mutating": true,
       "contract": "core"
     },
     {
