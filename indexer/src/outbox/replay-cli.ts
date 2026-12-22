@@ -91,7 +91,7 @@ export async function runReplayCli(
           batchSize: Math.min(1000, Number(env.OUTBOX_BATCH_SIZE ?? 200) || 200),
         })
       : undefined;
-    const summary = await replayDeadLetters(store.outbox, { filter, execute: values.execute, dispatcher });
+    const summary = await replayDeadLetters(store.outbox, { filter, execute: values.execute, dispatcher, actor: "cli" });
     io.out(values.json ? JSON.stringify(summary, null, 2) : formatReplaySummary(summary));
     // Non-zero when a replayed entry dead-lettered again, so scripts notice.
     return summary.dead > 0 ? 1 : 0;

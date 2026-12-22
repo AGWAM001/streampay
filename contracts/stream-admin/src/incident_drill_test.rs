@@ -171,3 +171,81 @@ fn incident_drill_governor_compromise_rotation_and_recovery() {
     assert!(withdrawn > 0);
     assert_eq!(total_balances(&f), minted);
 }
+
+/// Issue #1015 pause guarantee: a freeze blocks claims, but auto-expires
+/// after MAX_FREEZE_SECONDS so already-earned funds are never trapped
+/// longer than the documented maximum — even if nobody unfreezes, and
+/// re-freezing cannot extend the deadline.
+#[test]
+fn incident_drill_freeze_auto_expires_and_cannot_be_extended() {
+    let f = Fixture::setup();
+    let id = f.create_stream(DEPOSIT, 0, 30 * DAY, true);
+    f.advance_time(5 * DAY);
+
+    f.admin.mock_all_auths().set_frozen(&f.governor, &true);
+    assert!(f.core.is_frozen());
+    let until = f.core.frozen_until();
+    assert!(until > 0);
+    assert_eq!(
+        until,
+        f.env.ledger().timestamp() + streampay_contract::MAX_FREEZE_SECONDS
+    );
+
+    // Claims are blocked while the pause is in effect.
+    let err = f
+        .core
+        .mock_all_auths()
+        .try_withdraw_max(&id)
+        .unwrap_err()
+        .unwrap();
+    assert_eq!(err, StreamError::ContractFrozen);
+
+    // Re-freezing does not move the deadline.
+    f.advance_time(DAY);
+    f.admin.mock_all_auths().set_frozen(&f.governor, &true);
+    assert_eq!(f.core.frozen_until(), until);
+
+    // Past the maximum, the pause lapses on its own and earned funds
+    // are claimable again without any governance action.
+    f.advance_time(streampay_contract::MAX_FREEZE_SECONDS);
+    assert!(!f.core.is_frozen());
+    let withdrawn = f.core.mock_all_auths().withdraw_max(&id);
+    assert!(withdrawn > 0);
+}
+
+/// Issue #1015 edge case: a second upgrade proposal while one is pending
+/// replaces it, and the timelock restarts from the replacement — the
+/// earlier proposal's unlock time never carries over.
+#[test]
+fn incident_drill_second_upgrade_proposal_replaces_and_restarts_timelock() {
+    let f = Fixture::setup();
+    let hash_a = f
+        .env
+        .deployer()
+        .upload_contract_wasm(crate::governance_test::UPGRADE_WASM);
+    let mut hash_b_bytes = [0u8; 32];
+    hash_b_bytes[0] = 0xB0;
+    let hash_b = soroban_sdk::BytesN::from_array(&f.env, &hash_b_bytes);
+
+    f.admin.mock_all_auths().propose_upgrade(
+        &f.governor,
+        &hash_a,
+        &streampay_contract::MIN_UPGRADE_DELAY_SECONDS,
+    );
+    let first = f.core.pending_upgrade().unwrap();
+    assert_eq!(first.new_wasm_hash, hash_a);
+
+    f.advance_time(DAY / 2);
+    f.admin.mock_all_auths().propose_upgrade(
+        &f.governor,
+        &hash_b,
+        &streampay_contract::MIN_UPGRADE_DELAY_SECONDS,
+    );
+    let second = f.core.pending_upgrade().unwrap();
+    assert_eq!(second.new_wasm_hash, hash_b);
+    assert!(second.unlock_time > first.unlock_time);
+    assert_eq!(
+        second.unlock_time,
+        f.env.ledger().timestamp() + streampay_contract::MIN_UPGRADE_DELAY_SECONDS
+    );
+}

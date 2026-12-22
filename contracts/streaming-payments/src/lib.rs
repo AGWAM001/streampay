@@ -167,10 +167,10 @@ pub use stream::{
     PendingSenderTransfer, PendingUpgrade, RateSegment, SenderHistory, SenderTransferRecord,
     Stream, StreamStatus, StreamVersionReport, VersionedStream, WithdrawAllResult, WithdrawEntry,
     WithdrawOutcome, CURRENT_STREAM_RECORD_VERSION, INITIAL_SCHEMA_VERSION, MAX_BATCH,
-    MAX_DURATION_SECONDS, MAX_MIGRATION_BATCH_SIZE, MAX_PAGE_SIZE, MAX_RATE_SEGMENTS,
-    MAX_WITHDRAW_BATCH, MIN_BATCH, MIN_UPGRADE_DELAY_SECONDS, OWNERSHIP_PROPOSAL_TTL_SECONDS,
-    RATE_PROPOSAL_TTL_SECONDS, STREAM_RECORD_VERSION_V1, STREAM_RECORD_VERSION_V2,
-    TARGET_SCHEMA_VERSION,
+    MAX_DURATION_SECONDS, MAX_FREEZE_SECONDS, MAX_MIGRATION_BATCH_SIZE, MAX_PAGE_SIZE,
+    MAX_RATE_SEGMENTS, MAX_WITHDRAW_BATCH, MIN_BATCH, MIN_UPGRADE_DELAY_SECONDS,
+    OWNERSHIP_PROPOSAL_TTL_SECONDS, RATE_PROPOSAL_TTL_SECONDS, STREAM_RECORD_VERSION_V1,
+    STREAM_RECORD_VERSION_V2, TARGET_SCHEMA_VERSION,
 };
 pub use treasury::{fee_amount, FeeScan, Treasury, TreasuryStatus, BPS_DENOMINATOR, MAX_FEE_BPS};
 
@@ -2350,6 +2350,18 @@ impl StreamingPayments {
     )]
     pub fn is_frozen(env: Env) -> bool {
         stream::is_frozen(&env)
+    }
+
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Ledger timestamp at which the emergency freeze auto-expires (0 = none recorded)."
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Earned funds are claimable again by this time at the latest (issue #1015)."
+    )]
+    pub fn frozen_until(env: Env) -> u64 {
+        stream::frozen_until(&env)
     }
 
     fn apply_set_frozen(env: &Env, actor: &Address, frozen: bool) -> Result<(), StreamError> {

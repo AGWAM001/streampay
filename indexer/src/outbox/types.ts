@@ -55,6 +55,10 @@ export interface OutboxIntent {
   delivered_at: string | null;
   dead_reason: string | null;
   last_error: string | null;
+  /** When the intent last dead-lettered (null while live / for legacy rows). */
+  dead_at: string | null;
+  /** How many times the intent has dead-lettered, across replays (#891). */
+  dead_cycles: number;
   created_at: string;
   event_id: string;
   stream_id: string | null;
@@ -67,6 +71,8 @@ export interface OutboxStats {
   events: number;
   depth: Record<OutboxState, number>;
   oldestPendingAgeMs: number;
+  /** Age of the oldest dead-lettered intent; 0 when the DLQ is empty (#891). */
+  oldestDeadAgeMs: number;
   maxSeq: number;
 }
 

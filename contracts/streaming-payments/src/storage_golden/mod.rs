@@ -382,6 +382,7 @@ pub(crate) fn kind_for_key(env: &Env, key_sc: &xdr::ScVal) -> Option<String> {
             // Issue #788: template deprecation marker set by the admin
             // registry; no golden record of this kind yet.
             DataKey::TemplateDeprecated(_, _) => "template_deprecated",
+            DataKey::ContractFrozenUntil => "contract_frozen_until",
         }));
     }
     if let Ok(pk) = PolicyDataKey::try_from_val(env, key_sc) {

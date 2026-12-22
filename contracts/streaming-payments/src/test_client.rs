@@ -125,6 +125,7 @@ pub trait StreamingPaymentsApi {
     fn get_stream_policy(env: Env, token: Option<Address>) -> Option<StreamPolicy>;
     fn schema_version(env: Env) -> u32;
     fn is_frozen(env: Env) -> bool;
+    fn frozen_until(env: Env) -> u64;
     fn pending_upgrade(env: Env) -> Option<PendingUpgrade>;
     fn migrate_storage(
         env: Env,

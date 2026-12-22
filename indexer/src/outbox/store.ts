@@ -78,7 +78,39 @@ export class OutboxStore {
       );
       CREATE INDEX IF NOT EXISTS idx_outbox_intents_due ON outbox_intents(state, consumer_id, next_retry_at, id);
       CREATE INDEX IF NOT EXISTS idx_outbox_intents_event ON outbox_intents(event_seq);
+
+      -- DLQ inspector (#891): per-attempt history and operator audit trail.
+      -- Additive only; history rows never carry payloads or secrets, just
+      -- the (already stored) last-error text the dispatcher recorded.
+      CREATE TABLE IF NOT EXISTS outbox_attempt_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        intent_id INTEGER NOT NULL,
+        cycle INTEGER NOT NULL DEFAULT 0,
+        attempt INTEGER NOT NULL,
+        outcome TEXT NOT NULL,
+        error TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_outbox_attempt_history_intent
+        ON outbox_attempt_history(intent_id, id);
+      CREATE TABLE IF NOT EXISTS outbox_dlq_audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        action TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        detail TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
     `);
+    // Additive DLQ columns for databases created before #891.
+    const intentColumns = new Set(
+      (this.db.pragma("table_info(outbox_intents)") as Array<{ name: string }>).map((c) => c.name)
+    );
+    if (!intentColumns.has("dead_at")) {
+      this.db.exec("ALTER TABLE outbox_intents ADD COLUMN dead_at TEXT");
+    }
+    if (!intentColumns.has("dead_cycles")) {
+      this.db.exec("ALTER TABLE outbox_intents ADD COLUMN dead_cycles INTEGER NOT NULL DEFAULT 0");
+    }
 
     this.insertEvent = this.db.prepare(
       `INSERT OR IGNORE INTO outbox_events
@@ -230,15 +262,83 @@ export class OutboxStore {
   }
 
   markDelivered(intentId: number, claimToken: string): boolean {
+    const current = this.db
+      .prepare("SELECT attempts, dead_cycles FROM outbox_intents WHERE id = ? AND state = 'in_flight' AND claim_token = ?")
+      .get(intentId, claimToken) as { attempts: number; dead_cycles: number } | undefined;
+    if (!current) return false;
     const res = this.db
       .prepare(
         `UPDATE outbox_intents
          SET state = 'delivered', delivered_at = ?, dead_reason = NULL, last_error = NULL,
-             claimed_at = NULL, claim_token = NULL
+             dead_at = NULL, claimed_at = NULL, claim_token = NULL
          WHERE id = ? AND state = 'in_flight' AND claim_token = ?`
       )
       .run(new Date().toISOString(), intentId, claimToken);
+    if (res.changes === 1) {
+      this.recordAttempt(intentId, current.dead_cycles, current.attempts + 1, "delivered", null);
+    }
     return res.changes === 1;
+  }
+
+  /** Append one attempt-history row (#891). Internal bookkeeping only. */
+  recordAttempt(intentId: number, cycle: number, attempt: number, outcome: string, error: string | null): void {
+    this.db
+      .prepare(
+        "INSERT INTO outbox_attempt_history (intent_id, cycle, attempt, outcome, error, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+      )
+      .run(intentId, cycle, attempt, outcome, error, new Date().toISOString());
+  }
+
+  attemptHistory(intentId: number): Array<{
+    cycle: number;
+    attempt: number;
+    outcome: string;
+    error: string | null;
+    created_at: string;
+  }> {
+    return this.db
+      .prepare(
+        `SELECT cycle, attempt, outcome, error, created_at FROM outbox_attempt_history
+         WHERE intent_id = ? ORDER BY id ASC`
+      )
+      .all(intentId) as Array<{ cycle: number; attempt: number; outcome: string; error: string | null; created_at: string }>;
+  }
+
+  /** Operator-action audit trail for DLQ controls (#891). Detail is JSON, secret-free by construction. */
+  recordDlqAudit(action: string, actor: string, detail: Record<string, unknown>): void {
+    this.db
+      .prepare("INSERT INTO outbox_dlq_audit (action, actor, detail, created_at) VALUES (?, ?, ?, ?)")
+      .run(action, actor, JSON.stringify(detail), new Date().toISOString());
+  }
+
+  dlqAuditLog(limit = 100): Array<{ id: number; action: string; actor: string; detail: unknown; created_at: string }> {
+    const rows = this.db
+      .prepare("SELECT id, action, actor, detail, created_at FROM outbox_dlq_audit ORDER BY id DESC LIMIT ?")
+      .all(Math.max(1, Math.min(1000, limit))) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: Number(r.id),
+      action: String(r.action),
+      actor: String(r.actor),
+      detail: JSON.parse(String(r.detail)) as unknown,
+      created_at: String(r.created_at),
+    }));
+  }
+
+  /** Delete dead intents (and their history) by id; live intents are never touched. */
+  purgeDeadIntents(intentIds: readonly number[]): number[] {
+    if (intentIds.length === 0) return [];
+    return this.db.transaction((): number[] => {
+      const purged: number[] = [];
+      const del = this.db.prepare("DELETE FROM outbox_intents WHERE id = ? AND state = 'dead'");
+      const delHistory = this.db.prepare("DELETE FROM outbox_attempt_history WHERE intent_id = ?");
+      for (const id of intentIds) {
+        if (del.run(id).changes === 1) {
+          delHistory.run(id);
+          purged.push(id);
+        }
+      }
+      return purged;
+    })();
   }
 
   /**
@@ -255,8 +355,8 @@ export class OutboxStore {
     nextRetryAt: number
   ): "scheduled" | "dead" | "stale" {
     const current = this.db
-      .prepare("SELECT attempts FROM outbox_intents WHERE id = ? AND state = 'in_flight' AND claim_token = ?")
-      .get(intentId, claimToken) as { attempts: number } | undefined;
+      .prepare("SELECT attempts, dead_cycles FROM outbox_intents WHERE id = ? AND state = 'in_flight' AND claim_token = ?")
+      .get(intentId, claimToken) as { attempts: number; dead_cycles: number } | undefined;
     if (!current) return "stale";
     const attempts = current.attempts + 1;
     if (attempts >= maxAttempts) {
@@ -264,10 +364,12 @@ export class OutboxStore {
         .prepare(
           `UPDATE outbox_intents
            SET state = 'dead', attempts = ?, dead_reason = 'max_attempts', last_error = ?,
+               dead_at = ?, dead_cycles = dead_cycles + 1,
                claimed_at = NULL, claim_token = NULL, delivered_at = NULL
            WHERE id = ?`
         )
-        .run(attempts, error, intentId);
+        .run(attempts, error, new Date().toISOString(), intentId);
+      this.recordAttempt(intentId, current.dead_cycles + 1, attempts, "dead", error);
       return "dead";
     }
     this.db
@@ -278,6 +380,7 @@ export class OutboxStore {
          WHERE id = ?`
       )
       .run(attempts, error, nextRetryAt, intentId);
+    this.recordAttempt(intentId, current.dead_cycles, attempts, "retry", error);
     return "scheduled";
   }
 
@@ -321,15 +424,22 @@ export class OutboxStore {
    * recovery does not immediately dead-letter the intent again.
    */
   replayIntent(intentId: number, opts: { resetAttempts?: boolean } = {}): boolean {
+    const current = this.db
+      .prepare("SELECT attempts, dead_cycles FROM outbox_intents WHERE id = ? AND state = 'dead'")
+      .get(intentId) as { attempts: number; dead_cycles: number } | undefined;
+    if (!current) return false;
     const res = this.db
       .prepare(
         `UPDATE outbox_intents
          SET state = 'pending', next_retry_at = 0, dead_reason = NULL, last_error = NULL,
-             claimed_at = NULL, claim_token = NULL,
+             dead_at = NULL, claimed_at = NULL, claim_token = NULL,
              attempts = CASE WHEN ? = 1 THEN 0 ELSE attempts END
          WHERE id = ? AND state = 'dead'`
       )
       .run(opts.resetAttempts ? 1 : 0, intentId);
+    if (res.changes === 1) {
+      this.recordAttempt(intentId, current.dead_cycles, current.attempts, "replayed", null);
+    }
     return res.changes === 1;
   }
 
@@ -350,14 +460,24 @@ export class OutboxStore {
           "UPDATE outbox_events SET retracted_at = ?, retract_reason = ? WHERE ledger > ? AND retracted_at IS NULL"
         )
         .run(now, reason, ledger);
-      const intents = this.db
+      const nowIso = new Date().toISOString();
+      this.db
         .prepare(
-          `UPDATE outbox_intents
-           SET state = 'dead', dead_reason = 'reorg_retracted', claimed_at = NULL, claim_token = NULL
+          `INSERT INTO outbox_attempt_history (intent_id, cycle, attempt, outcome, error, created_at)
+           SELECT id, dead_cycles + 1, attempts, 'dead', 'reorg_retracted', ? FROM outbox_intents
            WHERE state IN ('pending', 'in_flight')
              AND event_seq IN (SELECT seq FROM outbox_events WHERE retracted_at IS NOT NULL)`
         )
-        .run();
+        .run(nowIso);
+      const intents = this.db
+        .prepare(
+          `UPDATE outbox_intents
+           SET state = 'dead', dead_reason = 'reorg_retracted', dead_at = ?,
+               dead_cycles = dead_cycles + 1, claimed_at = NULL, claim_token = NULL
+           WHERE state IN ('pending', 'in_flight')
+             AND event_seq IN (SELECT seq FROM outbox_events WHERE retracted_at IS NOT NULL)`
+        )
+        .run(nowIso);
       if (events.changes > 0) {
         const markDirty = this.db.prepare(
           "INSERT INTO analytics_counters(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
@@ -584,6 +704,99 @@ export class OutboxStore {
     return rows.map((r) => this.toIntent(r));
   }
 
+  /**
+   * DLQ inspector query (#891): dead intents matching every supplied filter,
+   * oldest dead-letter first, with the exact matching total. Age is measured
+   * from `dead_at` (falling back to `created_at` for pre-#891 rows).
+   */
+  listDeadIntents(filter: {
+    consumerId?: string;
+    reason?: string;
+    minAgeMs?: number;
+    maxAgeMs?: number;
+    minAttempts?: number;
+    maxAttempts?: number;
+    eventIds?: string[];
+    intentIds?: number[];
+    limit: number;
+    offset?: number;
+    nowMs?: number;
+  }): { intents: OutboxIntent[]; total: number } {
+    const nowMs = filter.nowMs ?? Date.now();
+    const conditions = ["i.state = 'dead'"];
+    const params: unknown[] = [];
+    if (filter.consumerId) {
+      conditions.push("i.consumer_id = ?");
+      params.push(filter.consumerId);
+    }
+    if (filter.reason) {
+      conditions.push("i.dead_reason = ?");
+      params.push(filter.reason);
+    }
+    if (filter.minAgeMs !== undefined) {
+      conditions.push("COALESCE(i.dead_at, i.created_at) <= ?");
+      params.push(new Date(nowMs - filter.minAgeMs).toISOString());
+    }
+    if (filter.maxAgeMs !== undefined) {
+      conditions.push("COALESCE(i.dead_at, i.created_at) >= ?");
+      params.push(new Date(nowMs - filter.maxAgeMs).toISOString());
+    }
+    if (filter.minAttempts !== undefined) {
+      conditions.push("i.attempts >= ?");
+      params.push(filter.minAttempts);
+    }
+    if (filter.maxAttempts !== undefined) {
+      conditions.push("i.attempts <= ?");
+      params.push(filter.maxAttempts);
+    }
+    if (filter.eventIds && filter.eventIds.length > 0) {
+      conditions.push(`i.event_id IN (${filter.eventIds.map(() => "?").join(", ")})`);
+      params.push(...filter.eventIds);
+    }
+    if (filter.intentIds && filter.intentIds.length > 0) {
+      conditions.push(`i.id IN (${filter.intentIds.map(() => "?").join(", ")})`);
+      params.push(...filter.intentIds);
+    }
+    const where = `WHERE ${conditions.join(" AND ")}`;
+    const total = (
+      this.db.prepare(`SELECT COUNT(*) AS n FROM outbox_intents i ${where}`).get(...params) as { n: number }
+    ).n;
+    const rows = this.db
+      .prepare(
+        `SELECT i.*, e.stream_id, e.name, e.ledger, e.payload
+         FROM outbox_intents i JOIN outbox_events e ON e.seq = i.event_seq
+         ${where} ORDER BY COALESCE(i.dead_at, i.created_at) ASC, i.id ASC LIMIT ? OFFSET ?`
+      )
+      .all(...params, filter.limit, filter.offset ?? 0) as Array<Record<string, unknown>>;
+    return { intents: rows.map((r) => this.toIntent(r)), total };
+  }
+
+  /** Whole-DLQ aggregates for the inspector header/metrics (#891). */
+  dlqSummary(nowMs: number = Date.now()): {
+    depth: number;
+    countsByReason: Record<string, number>;
+    oldestAgeMs: number;
+  } {
+    const rows = this.db
+      .prepare(
+        `SELECT COALESCE(dead_reason, 'unknown') AS reason, COUNT(*) AS n,
+                MIN(COALESCE(dead_at, created_at)) AS oldest
+         FROM outbox_intents WHERE state = 'dead' GROUP BY reason`
+      )
+      .all() as Array<{ reason: string; n: number; oldest: string | null }>;
+    const countsByReason: Record<string, number> = {};
+    let depth = 0;
+    let oldestAgeMs = 0;
+    for (const row of rows) {
+      countsByReason[row.reason] = row.n;
+      depth += row.n;
+      if (row.oldest !== null) {
+        oldestAgeMs = Math.max(oldestAgeMs, Math.max(0, nowMs - Date.parse(row.oldest)));
+      }
+    }
+    return { depth, countsByReason, oldestAgeMs };
+  }
+
   stats(): OutboxStats {
     const depth = { pending: 0, in_flight: 0, delivered: 0, dead: 0 } as Record<OutboxState, number>;
     const rows = this.db
@@ -595,12 +808,16 @@ export class OutboxStore {
     const oldest = this.db
       .prepare("SELECT MIN(created_at) AS t FROM outbox_intents WHERE state = 'pending'")
       .get() as { t: string | null };
+    const oldestDead = this.db
+      .prepare("SELECT MIN(COALESCE(dead_at, created_at)) AS t FROM outbox_intents WHERE state = 'dead'")
+      .get() as { t: string | null };
     const maxSeq = this.db.prepare("SELECT MAX(seq) AS m FROM outbox_events").get() as { m: number | null };
     const eventCount = this.db.prepare("SELECT COUNT(*) AS n FROM outbox_events").get() as { n: number };
     return {
       events: eventCount.n,
       depth,
       oldestPendingAgeMs: oldest.t === null ? 0 : Math.max(0, Date.now() - Date.parse(oldest.t)),
+      oldestDeadAgeMs: oldestDead.t === null ? 0 : Math.max(0, Date.now() - Date.parse(oldestDead.t)),
       maxSeq: maxSeq.m ?? 0,
     };
   }
@@ -640,6 +857,8 @@ export class OutboxStore {
       delivered_at: (row.delivered_at as string) ?? null,
       dead_reason: (row.dead_reason as string) ?? null,
       last_error: (row.last_error as string) ?? null,
+      dead_at: (row.dead_at as string) ?? null,
+      dead_cycles: Number(row.dead_cycles ?? 0),
       created_at: String(row.created_at),
       event_id: String(row.event_id),
       stream_id: row.stream_id === null || row.stream_id === undefined ? null : String(row.stream_id),

@@ -112,6 +112,15 @@ export class OutboxMetrics {
     push("Age of the oldest pending outbox intent in seconds.", "gauge", "streampay_outbox_lag_seconds", [
       ["", stats.oldestPendingAgeMs / 1000],
     ]);
+    push("Dead-lettered outbox intents awaiting operator action.", "gauge", "streampay_outbox_dlq_depth", [
+      ["", stats.depth.dead],
+    ]);
+    push(
+      "Age of the oldest dead-lettered outbox intent in seconds.",
+      "gauge",
+      "streampay_outbox_dlq_oldest_age_seconds",
+      [["", stats.oldestDeadAgeMs / 1000]]
+    );
     push("Monotonic outbox event sequence high-water mark.", "gauge", "streampay_outbox_max_seq", [
       ["", stats.maxSeq],
     ]);

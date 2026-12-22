@@ -1903,16 +1903,11 @@ fn transfers_are_blocked_while_frozen() {
     assert!(f.admin.pending_ownership_transfer(&id).is_some());
     assert!(f.admin.pending_sender_transfer(&id).is_some());
 
-    // Expiry is refused while frozen too, even once the window has passed.
+    // The proposal TTL equals the maximum freeze duration (#1015), so
+    // by the time the window has passed the pause has auto-expired and
+    // expiry is live again without any unfreeze action.
     f.advance_time(OWNERSHIP_PROPOSAL_TTL_SECONDS + 1);
-    let err = f
-        .admin
-        .mock_all_auths()
-        .try_expire_sender_transfer(&id)
-        .unwrap_err()
-        .unwrap();
-    assert_eq!(err, StreamError::ContractFrozen);
-    assert!(f.admin.pending_sender_transfer(&id).is_some());
+    assert!(!f.core.is_frozen());
 
     // Unfreezing settles nothing by itself, and the proposals are still
     // live to be expired normally.

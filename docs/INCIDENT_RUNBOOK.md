@@ -16,7 +16,79 @@ This document provides a complete incident response drill for StreamPay, execute
 
 ## Overview
 
-StreamPay is a trust-minimized Soroban contract with **no admin key and no upgrade path**. This design choice simplifies some incidents (no privilege escalation via admin key) but complicates others (no emergency pause function). The primary incident response leverages are:
+StreamPay is two Soroban contracts — core (`streaming-payments`) and
+admin (`stream-admin`) — with a governor key, a timelocked upgrade path,
+and an emergency pause (freeze). This section is the public trust
+summary (issue #1015); the scenarios below are drills. Where older
+scenario text says "no admin key / no upgrade path", it predates the
+split and is superseded by this section.
+
+### Who can do what
+
+| Action | Who | Delay |
+|---|---|---|
+| Emergency pause (`set_frozen(true)`) | Governor, via admin contract | Immediate — risk-reducing actions are never timelocked |
+| Unpause (`set_frozen(false)`) | Governor directly, or governance proposal | Immediate for governor; governance path has the veto window |
+| Propose Wasm upgrade | Governor / governance | Recorded with hash + proposer + unlock time; `UpgradeProposed` event |
+| Execute upgrade | After unlock time only | Minimum timelock 24h (`MIN_UPGRADE_DELAY_SECONDS`); governance proposals additionally sit in the veto window (default 48h) with two distinct signatures |
+| Cancel pending upgrade | Governor | Immediate |
+| Rotate governor / signer set | Two-step nominate/accept; signer rotation via governance | Longer rotation window (4× veto window) |
+
+A second upgrade proposal while one is pending **replaces** it and
+restarts the timelock from the replacement; the earlier unlock time
+never carries over. Governor rotation while a proposal is pending does
+not cancel it — the new governor can cancel it explicitly (drilled in
+`incident_drill_governor_compromise_rotation_and_recovery`).
+
+### Pause matrix
+
+While paused, user-traffic entrypoints revert with `ContractFrozen`:
+stream creation, top-up, cancel, withdraw/claim (`withdraw`,
+`withdraw_max`, batch `withdraw_many`), swaps, advances, hooks, and
+rate/oracle/ownership changes. Governance is **not** pause-gated:
+proposing, vetoing, cancelling an upgrade, rotating keys, and
+unpausing all remain available during containment. Read-only views
+(`available`, `pending_upgrade`, `is_frozen`, `frozen_until`) always work.
+
+**Fund-safety guarantee:** a pause auto-expires at most **7 days**
+(`MAX_FREEZE_SECONDS`) after it is taken, whether or not anyone
+unpauses, and re-pausing cannot extend that deadline. Already-earned
+recipient funds are therefore claimable again by `frozen_until` at the
+latest; accrual is preserved across the pause, not zeroed. The
+frontend banner shows the paused state and auto-expiry from live chain
+state.
+
+### Verifying a pending upgrade
+
+1. Read `pending_upgrade` on the core contract (hash + unlock time) or
+   watch for the `UpgradeProposed` event; the frontend banner shows
+   both from chain state.
+2. Rebuild the Wasm from the published release source and compare its
+   SHA-256 with the pending hash (see `docs/UPGRADES.md` Phase 1).
+3. If the hash does not match a published, reviewed release, treat it
+   as an incident: the governor should cancel before unlock, and users
+   should claim earned funds before execution.
+
+### Incident communication
+
+Announce pause/upgrade incidents in the public channel linked from the
+README within 30 minutes of containment, stating: what is paused, the
+auto-expiry time, whether earned funds are affected (they are not,
+beyond the pause window), and the next update time. Post the
+post-mortem within 24 hours.
+
+### Drill
+
+`bash scripts/drill_pause_upgrade.sh` rehearses propose →
+early-execute fails → cancel, and pause → blocked claim → auto-expiry →
+claim succeeds, against the real contracts in the Soroban test
+environment (CI-safe, no live testnet dependency). The same script can
+drive a live testnet rehearsal when contract ids and a governor source
+are provided; record transaction hashes in
+`docs/INCIDENT_RESULTS.md` when that run happens — no testnet drill
+hashes are claimed until then.
+
+The remaining incident response leverages are:
 
 1. **Stream cancellation** - `cancel_stream` can stop any active stream and return funds pro-rata
 2. **Token-level freezes** - SAC supports issuer-initiated freezes on individual accounts

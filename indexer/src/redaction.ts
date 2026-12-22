@@ -22,7 +22,7 @@
  * redacted on the way out, so a plugin can never un-redact a protected
  * field. See `PluginDispatcher.dispatch` (#580).
  */
-import { sanitizeAddress, sanitizeWebhookUrl } from "./privacy.js";
+import { sanitizeAddress, sanitizeError, sanitizeWebhookUrl } from "./privacy.js";
 import type { DecodedEvent, EventValue, Stream } from "./types.js";
 import type { WebhookEndpoint } from "./webhooks/types.js";
 
@@ -194,4 +194,52 @@ export function redactEventData(
 export function redactDecodedEvent(event: DecodedEvent, enabled: boolean): DecodedEvent {
   if (!enabled) return event;
   return { ...event, data: redactEventData(event.data, true) };
+}
+
+/**
+ * Secret redaction for operator surfaces that echo stored errors/payloads
+ * (the outbox DLQ inspector, #891). Unlike address redaction this is never
+ * optional: a dead-letter entry's payload or last error must not leak
+ * credentials, signing secrets or auth tokens to whoever reads the DLQ.
+ */
+const SECRET_KEY_REGEX =
+  /(secret|token|password|passwd|api[-_]?key|authorization|auth|credential|private|seed|signature|cookie|session)/i;
+
+/** Scrub secrets out of a free-text error/URL string. */
+export function redactSecretText(text: string | null | undefined): string | null {
+  if (text === null || text === undefined) return null;
+  return sanitizeError(text)
+    // Stellar secret seeds (S + 55 base32 chars).
+    .replace(/\bS[A-Z2-7]{55}\b/g, "[REDACTED_SECRET_KEY]")
+    // key=value / key: value credential pairs.
+    .replace(
+      /\b(secret|token|password|passwd|api[-_]?key|authorization|credential|signature|cookie|session)\b(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi,
+      "$1$2[REDACTED]",
+    )
+    // URL userinfo and credential query parameters.
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/gi, "$1[REDACTED]@")
+    .replace(/([?&](?:secret|token|api[-_]?key|key|password|auth|signature)=)[^&\s]+/gi, "$1[REDACTED]");
+}
+
+/**
+ * Recursively redact a payload for the DLQ inspector: secret-keyed fields are
+ * replaced wholesale, Stellar addresses are truncated to their prefix, and
+ * every remaining string is scrubbed with {@link redactSecretText}.
+ */
+export function redactSecretValue(value: unknown): unknown {
+  if (typeof value === "string") {
+    return isStellarAddress(value) ? sanitizeAddress(value) : redactSecretText(value);
+  }
+  if (Array.isArray(value)) return value.map(redactSecretValue);
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      if (SECRET_KEY_REGEX.test(key)) out[key] = "[REDACTED]";
+      else if (ADDRESS_KEYS.has(key) && typeof item === "string" && item.length > 8) {
+        out[key] = sanitizeAddress(item);
+      } else out[key] = redactSecretValue(item);
+    }
+    return out;
+  }
+  return value;
 }

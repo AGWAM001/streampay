@@ -1108,6 +1108,38 @@ async function simulateRead(
   }
 }
 
+/**
+ * Live contract safety state for the pending-upgrade / paused banner
+ * (issue #1015): `is_frozen`, `frozen_until`, and `pending_upgrade` read
+ * from the core contract by simulation. Any failed read degrades to
+ * "not paused / no pending upgrade" rather than fabricating a banner.
+ */
+export async function fetchContractSafetyState(): Promise<
+  import("./contract-safety").ContractSafetyState
+> {
+  const { decodePendingUpgrade, EMPTY_CONTRACT_SAFETY_STATE } =
+    await import("./contract-safety");
+  if (!CONTRACT_ID) return EMPTY_CONTRACT_SAFETY_STATE;
+  const [frozen, frozenUntil, pending] = await Promise.all([
+    simulateRead(CONTRACT_ID, "is_frozen", []),
+    simulateRead(CONTRACT_ID, "frozen_until", []),
+    simulateRead(CONTRACT_ID, "pending_upgrade", []),
+  ]);
+  const paused = frozen ? scValToNative(frozen) === true : false;
+  const untilNative = frozenUntil ? scValToNative(frozenUntil) : null;
+  const pausedUntilSeconds =
+    paused && typeof untilNative === "bigint" && untilNative > BigInt(0)
+      ? Number(untilNative)
+      : null;
+  return {
+    paused,
+    pausedUntilSeconds,
+    pendingUpgrade: pending
+      ? decodePendingUpgrade(scValToNative(pending))
+      : null,
+  };
+}
+
 // In-memory per-session cache for token metadata (code & decimals)
 const assetMetaCache = new Map<string, AssetMeta>();
 const pendingMetaRequests = new Map<string, Promise<AssetMeta>>();

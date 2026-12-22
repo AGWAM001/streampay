@@ -3007,7 +3007,7 @@
       ]
     }
   ],
-  "fingerprint": "3d51fe2611ac4794adef7035050d3b343ae01d95452d3d87eec23fbbf12b69e0",
+  "fingerprint": "9a5ec157bdcd64d1bf5a9de3465b36ed22c99fbb87414e352b040f87d3cb9db2",
   "storage_keys": [
     {
       "kind": "enum",
@@ -3531,6 +3531,10 @@
             "u32",
             "u32"
           ]
+        },
+        {
+          "index": 41,
+          "name": "ContractFrozenUntil"
         }
       ]
     },

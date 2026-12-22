@@ -59,9 +59,13 @@ How it works in depth, including the design invariants and the Soroban-specific 
 
 Deep dive (storage model, checked math, reentrancy, TTL strategy, design decisions): [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
 
+Building on StreamPay from the wider Stellar ecosystem — wallets, anchors (SEP-1/10/24/38, with honest live-vs-planned labels), explorers, and TypeScript/Python SDK quickstarts: [`docs/ECOSYSTEM_INTEGRATION.md`](./docs/ECOSYSTEM_INTEGRATION.md).
+
 Historical architecture decision records (ADRs) and trade-off rationales: [`docs/adr/`](./docs/adr/README.md).
 
 Incident response drills and procedures: [`docs/INCIDENT_RUNBOOK.md`](./docs/INCIDENT_RUNBOOK.md).
+
+Security: contract upgrades are timelocked (minimum 24h, hash and unlock time public on-chain) and the emergency pause auto-expires within 7 days so earned funds are never trapped indefinitely — who can pause/propose, the pause matrix, and how to verify a pending upgrade hash are in the [incident runbook overview](./docs/INCIDENT_RUNBOOK.md#overview).
 
 Metrics, alerting stack, and operational diagnosis: [`docs/RUNBOOK.md`](./docs/RUNBOOK.md) and [`infra/observability`](./infra/observability/README.md).
 

@@ -34,6 +34,7 @@ The service indexes stream lifecycle, withdrawal, rate-change, ownership, refund
 | `OUTBOX_BATCH_SIZE` | `200` | Max intent claims per consumer per tick (cap 1000) |
 | `OUTBOX_CLAIM_TIMEOUT_MS` | `60000` | Stale-claim reclaim threshold (crash recovery) |
 | `OUTBOX_MAX_DEPTH` | off | Global backpressure threshold for pending+in-flight intents |
+| `OUTBOX_DLQ_RATE_LIMIT_PER_MINUTE` | `60` | Max executed DLQ controls (batch/single replay, purge) per minute; dry-runs are not limited |
 | `WEBHOOK_SECRET_ENCRYPTION_KEY` | off | 64-hex (or passphrase) AES-256-GCM key that seals signing secrets at rest |
 | `WEBHOOK_REQUIRE_ENCRYPTION` | off | `1` refuses plaintext secret storage; creations answer `503` without a key |
 | `WEBHOOK_TENANT_KEYS` | off | `tenantId:keyId:secret` triples, comma-separated (only digests are kept) |
@@ -438,7 +439,49 @@ guarantees: [docs/OUTBOX.md](../docs/OUTBOX.md).
 - `POST /api/outbox/intents/:id/replay` — resurrect a dead intent
 - `POST /api/outbox/retract` — reorg retraction hook (reconciler)
 - `GET /api/outbox/stats` — depth by state and replay high-water
-- `GET /metrics` — Prometheus exposition (`streampay_outbox_*`)
+- `GET /metrics` — Prometheus exposition (`streampay_outbox_*`, incl.
+  `streampay_outbox_dlq_depth` and `streampay_outbox_dlq_oldest_age_seconds`)
+
+#### Dead-letter queue inspector and controls (issue #891)
+
+Operator API over dead-lettered intents (`src/outbox/dlq.ts`), on the same
+`/api/outbox/*` surface and API-key scope (`outbox:replay`) as above:
+
+- `GET /api/outbox/dlq?consumer=&reason=&min_age_ms=&max_age_ms=&min_attempts=&max_attempts=&limit=&offset=`
+  — filtered page (oldest dead-letter first) with exact `total`, whole-DLQ
+  `depth`, `counts_by_reason` and `oldest_age_ms`. Each entry carries
+  reason/reason class, age, attempts, dead-letter cycle count, consumer
+  status and the secret-redacted last error.
+- `GET /api/outbox/dlq/:id` — entry detail with attempt history, the
+  consumer (URL masked to origin) and the payload with secrets/addresses
+  redacted. Inspector responses never contain raw payloads, consumer
+  secrets or headers.
+- `POST /api/outbox/dlq/:id/replay` — replay one entry. `409 conflict` if
+  it is no longer dead (concurrent replay has a single winner), `409
+  consumer_paused` if its consumer is paused (see rule below).
+- `POST /api/outbox/dlq/replay` — batch replay over a filter
+  (`consumer_id`, `reason`, `min_age_ms`, `max_age_ms`, `min_attempts`,
+  `max_attempts`, `event_ids`, `intent_ids`, `limit`). **Dry-run by
+  default**: reports the exact `selected`/`held` counts and changes
+  nothing. `{"execute": true}` replays only the filtered set through the
+  normal dispatcher, capped at `limit` (default 100, hard cap 1000).
+  The CLI equivalent is `npm run outbox:replay` (also dry-run by default).
+- `POST /api/outbox/dlq/purge` — delete dead entries matching a filter
+  (same fields, capped). Requires the explicit confirmation parameter
+  `{"confirm": true}`; anything else answers `400 confirm_required` and
+  deletes nothing.
+- `GET /api/outbox/dlq/audit` — audit trail of executed controls
+  (actor, action, filter, intent ids). Dry-runs are read-only and not
+  audited.
+
+Guardrails: executed controls are rate-limited
+(`OUTBOX_DLQ_RATE_LIMIT_PER_MINUTE`, default 60/min; `429` with
+`Retry-After`). **Paused-consumer rule:** entries whose consumer is
+`disabled` (paused) or deleted are *held* — reported as `held` in
+dry-run/execute summaries, never reset or dispatched — until the consumer
+is re-enabled; purging them is allowed. An entry that dead-letters again
+after replay returns to the DLQ with an incremented `dead_cycles` count
+and its full attempt history.
 
 ---
 
@@ -854,6 +897,32 @@ no webhook delivery is queued.
 - **Fail closed**: malformed or truncated payloads (`ReplayFixtureError`),
   including the #486 decoder fixtures, abort the range before it is
   checkpointed, so a partial replay never looks like a completed one.
+- **Dry-run with diff report** (issue #890): `ReplayEngine.dryRun(...)`
+  runs the same decode/upcast/apply pipeline against a scratch shadow
+  store (a copy of the `streams` projection + `events` journal; checkpoints
+  and outbox are not copied) and diffs the result: streams
+  created/updated/cancelled with per-field changes, balance changes
+  (deposit/withdrawn/settlement amounts), and events
+  applied/skipped/duplicated/errored/upcast. The live store, checkpoints
+  and outbox are byte-identical afterwards (asserted in
+  `src/replay/dry-run.test.ts`), and the diff matches a subsequent real
+  replay. Checkpointed ranges are skipped exactly as `run()` skips them,
+  so an already-applied range reports zero changes;
+  `ignoreCheckpoint: true` previews the whole range instead (applied rows
+  report as duplicates), and `emptyShadow: true` previews a
+  rebuild-from-scratch. A row the pipeline refuses (e.g. an upcaster
+  version mismatch mid-range) is reported as an error entry rather than
+  aborting the preview; a real `run()` still fails closed on it. Detail
+  sections are bounded by `maxDetail` (default 100) with a truncation note;
+  counts are always exact. Render with `formatReplayDryRunReport` (text)
+  or `formatReplayDryRunJson` (JSON), or from the CLI:
+
+  ```bash
+  npm run replay:dry-run -- --from 100 --to 200 --contract <CONTRACT_ID> [--json]
+  # options: --db, --job, --range-size, --max-detail,
+  #          --ignore-checkpoint, --from-scratch, --no-redact
+  # exit 1 when the report contains error entries, 2 on bad arguments
+  ```
 
 ## 8. Multi-region active-active (issue #583)
 

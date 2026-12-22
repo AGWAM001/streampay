@@ -19,7 +19,13 @@ export interface ReplayCheckpoint {
  * existing journal or projection tables.
  */
 export class ReplayCheckpointStore {
-  constructor(private readonly db: Database.Database) {
+  constructor(private readonly db: Database.Database) {}
+
+  /**
+   * The table is created lazily, on the first `record`, so merely opening a
+   * store (or running a dry-run, #890) never writes to the database.
+   */
+  private ensureTable(): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS replay_checkpoints (
         job TEXT PRIMARY KEY,
@@ -30,7 +36,15 @@ export class ReplayCheckpointStore {
     `);
   }
 
+  private tableExists(): boolean {
+    const row = this.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'replay_checkpoints'")
+      .get() as { name: string } | undefined;
+    return row !== undefined;
+  }
+
   get(job: string): ReplayCheckpoint | undefined {
+    if (!this.tableExists()) return undefined;
     const row = this.db
       .prepare("SELECT job, watermark, state_root, updated_at FROM replay_checkpoints WHERE job = ?")
       .get(job) as { job: string; watermark: number; state_root: string; updated_at: string } | undefined;
@@ -48,6 +62,7 @@ export class ReplayCheckpointStore {
    * move the watermark backwards.
    */
   record(job: string, watermark: number, stateRoot: string, updatedAt: string): void {
+    this.ensureTable();
     this.db
       .prepare(`INSERT INTO replay_checkpoints(job, watermark, state_root, updated_at) VALUES(?, ?, ?, ?)
         ON CONFLICT(job) DO UPDATE SET watermark = excluded.watermark, state_root = excluded.state_root,
@@ -57,6 +72,7 @@ export class ReplayCheckpointStore {
   }
 
   clear(job: string): void {
+    if (!this.tableExists()) return;
     this.db.prepare("DELETE FROM replay_checkpoints WHERE job = ?").run(job);
   }
 }

@@ -2935,6 +2935,8 @@
           "delivered_at",
           "dead_reason",
           "last_error",
+          "dead_at",
+          "dead_cycles",
           "created_at",
           "event_id",
           "stream_id",
@@ -2994,6 +2996,15 @@
               "null"
             ]
           },
+          "dead_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dead_cycles": {
+            "type": "integer"
+          },
           "created_at": {
             "type": "string"
           },
@@ -3025,6 +3036,7 @@
           "events",
           "depth",
           "oldestPendingAgeMs",
+          "oldestDeadAgeMs",
           "maxSeq"
         ],
         "properties": {
@@ -3056,6 +3068,9 @@
             }
           },
           "oldestPendingAgeMs": {
+            "type": "number"
+          },
+          "oldestDeadAgeMs": {
             "type": "number"
           },
           "maxSeq": {

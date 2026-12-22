@@ -31,6 +31,14 @@ pub use streampay_types::{
 /// Minimum delay for an upgrade proposal timelock: 24 hours.
 pub const MIN_UPGRADE_DELAY_SECONDS: u64 = 86_400;
 
+/// Maximum emergency-pause (freeze) duration: 7 days (issue #1015).
+///
+/// A freeze blocks claims as well as new streams, so it must never trap
+/// already-earned recipient funds indefinitely: the freeze auto-expires
+/// this long after it is taken, whether or not governance unfreezes
+/// sooner, and re-freezing while already frozen does not extend it.
+pub const MAX_FREEZE_SECONDS: u64 = 7 * 86_400;
+
 /// Initial schema version (v1).
 pub const INITIAL_SCHEMA_VERSION: u32 = 1;
 
@@ -651,6 +659,12 @@ pub enum DataKey {
         doc = " Whether a template version has been deprecated/superseded by admin (persistent storage)."
     )]
     TemplateDeprecated(u32, u32),
+    // Issue #1015: appended at the end for the same discriminant reason.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Ledger timestamp at which the emergency freeze auto-expires (instance storage). Absent/0 = no freeze taken under the auto-expiry rule."
+    )]
+    ContractFrozenUntil,
 }
 
 /// Freeze point of stream `id` while it is paused; `None` while it streams.
@@ -1464,20 +1478,59 @@ pub fn is_admin_set(env: &Env) -> bool {
     admin_contract(env).is_some()
 }
 
+/// Ledger timestamp at which the current freeze auto-expires, or 0 when
+/// no auto-expiring freeze is recorded (issue #1015).
+pub fn frozen_until(env: &Env) -> u64 {
+    env.storage()
+        .instance()
+        .get(&DataKey::ContractFrozenUntil)
+        .unwrap_or(0)
+}
+
 /// Checks whether the contract is currently frozen.
+///
+/// A freeze taken under the auto-expiry rule stops applying once
+/// `frozen_until` passes, even if nobody unfreezes: earned funds are
+/// never trapped longer than [`MAX_FREEZE_SECONDS`]. A legacy freeze
+/// flag with no recorded expiry (pre-#1015 state) still counts as
+/// frozen until governance unfreezes or re-freezes it, which starts
+/// the auto-expiry clock.
 pub fn is_frozen(env: &Env) -> bool {
     #[cfg(test)]
     crate::cei_trace::record("read instance ContractFrozen");
-    env.storage()
+    let frozen: bool = env
+        .storage()
         .instance()
         .get(&DataKey::ContractFrozen)
-        .unwrap_or(false)
+        .unwrap_or(false);
+    if !frozen {
+        return false;
+    }
+    let until = frozen_until(env);
+    until == 0 || env.ledger().timestamp() < until
 }
 
 /// Updates the contract freeze state and extends instance storage TTL.
+///
+/// Freezing stamps `frozen_until = now + MAX_FREEZE_SECONDS`;
+/// re-freezing while a freeze is already in effect keeps the original
+/// expiry, so the pause cannot be extended by repetition. Unfreezing
+/// clears the expiry.
 pub fn set_frozen(env: &Env, frozen: bool) {
     #[cfg(test)]
     crate::cei_trace::record("write instance ContractFrozen");
+    if frozen {
+        if !is_frozen(env) || frozen_until(env) == 0 {
+            let until = env.ledger().timestamp().saturating_add(MAX_FREEZE_SECONDS);
+            env.storage()
+                .instance()
+                .set(&DataKey::ContractFrozenUntil, &until);
+        }
+    } else {
+        env.storage()
+            .instance()
+            .remove(&DataKey::ContractFrozenUntil);
+    }
     env.storage()
         .instance()
         .set(&DataKey::ContractFrozen, &frozen);

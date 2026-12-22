@@ -19,7 +19,8 @@
     "typecheck": "tsc --noEmit",
     "spec:check": "npm run build && node --test dist/contract/openapi.test.js",
     "attestation:commit": "tsx tools/payroll-attestation-cli.ts",
-    "report:regulatory": "npm run build --silent && node dist/regulatory/report-cli.js"
+    "report:regulatory": "npm run build --silent && node dist/regulatory/report-cli.js",
+    "replay:dry-run": "npm run build --silent && node dist/replay/dry-run-cli.js"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^17.2.1",

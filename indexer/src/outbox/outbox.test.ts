@@ -598,6 +598,7 @@ describe("outbox metrics: divergence alarm", () => {
       events: pending,
       depth: { pending, in_flight: 0, delivered: 0, dead: 0 },
       oldestPendingAgeMs: 0,
+      oldestDeadAgeMs: 0,
       maxSeq: 0,
     });
     assert.equal(metrics.sampleDepth(statsFor(11)), false);

@@ -5,6 +5,7 @@ import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import { ToastProvider } from "@/components/toast";
 import { WalletProvider } from "@/lib/wallet-context";
 import NetworkBadge from "@/components/NetworkBadge";
+import ContractSafetyBanner from "@/components/ContractSafetyBanner";
 import LocaleSwitcher from "@/components/LocaleSwitcher";
 import { LocaleProvider } from "@/lib/i18n/provider";
 import { resolveRequestLocale } from "@/lib/i18n/server";
@@ -47,6 +48,7 @@ export default async function RootLayout({
                 <LocaleSwitcher />
               </div>
               <NetworkBadge />
+              <ContractSafetyBanner />
               <div id="main-content">{children}</div>
             </ToastProvider>
           </WalletProvider>

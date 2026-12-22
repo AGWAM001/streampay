@@ -48,6 +48,27 @@ Source: [ADR 0004](./adr/0004-floor-per-second-accrual.md),
 [ARCHITECTURE.md §3](./ARCHITECTURE.md#3-accrual-math) and
 [§3.1](./ARCHITECTURE.md#31-piecewise-rates-a-stream-that-renegotiated-issue-54).
 
+### Anchor
+
+A regulated off-chain business that exchanges Stellar assets for fiat (or
+another off-chain asset) and back, reached through the Stellar Ecosystem
+Proposals (SEPs) for discovery, web authentication, hosted deposit and
+withdrawal, and quotes (SEP-1, SEP-10, SEP-24, SEP-38). In StreamPay an
+anchor is always user- or operator-selected and sits *outside* the
+[stream](#stream): the contract never calls an anchor, and StreamPay never
+holds fiat, KYC data, or bank details — those stay inside the anchor's
+hosted flow. A recipient [claim](#claim) lands in the recipient's Stellar
+account first; only a separate, user-signed payment to the anchor starts a
+cash-out, and a cash-in ends with the anchor paying the user's account
+before any stream is created. No anchor is configured by default
+(`frontend/lib/offramp/anchors.json` is empty and
+`NEXT_PUBLIC_ANCHOR_HOME_DOMAIN` ships unset), so "anchor support" in this
+repo means client code, not a live partner.
+
+Source: [ECOSYSTEM_INTEGRATION.md](./ECOSYSTEM_INTEGRATION.md),
+[ANCHOR_RUNBOOK.md](./ANCHOR_RUNBOOK.md), and the SEP index at
+[developers.stellar.org](https://developers.stellar.org/docs/learn/fundamentals/stellar-ecosystem-proposals).
+
 ### Bond
 
 The anti-griefing deposit a recipient posts to open a [dispute](#dispute).

@@ -52,6 +52,20 @@ import { WarehouseExporter } from "./warehouse/exporter.js";
 import { WarehouseExportScheduler } from "./warehouse/scheduler.js";
 import { warehouseSinksFromEnv } from "./warehouse/clients.js";
 import { OutboxMetrics } from "./outbox/metrics.js";
+import {
+  DlqConfirmRequiredError,
+  getDlqEntry,
+  listDlq,
+  purgeDlq,
+  replayDlqEntry,
+  type DlqFilter,
+} from "./outbox/dlq.js";
+import {
+  DlqRateLimitError,
+  FixedWindowRateLimiter,
+  replayDeadLetters,
+  type DeadLetterFilter,
+} from "./outbox/replay.js";
 import { httpPushTransport } from "./outbox/http-transport.js";
 import { traceCorrelationRegistry } from "./telemetry.js";
 import { createGracefulShutdown, installShutdownHandlers } from "./shutdown.js";
@@ -1177,6 +1191,156 @@ export function createApp(
     if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: "intent id must be a positive integer" });
     const replayed = store.outbox.replayIntent(id);
     return replayed ? res.json({ ok: true }) : res.status(404).json({ error: "dead-letter intent not found" });
+  });
+
+  // ---------- outbox DLQ inspector + controls (#891) ----------
+  // Same operator surface (and API-key scope, `outbox:replay`) as the rest of
+  // /api/outbox/*. Inspector views are secret-redacted; executed controls
+  // are audit-logged, batch-capped and rate-limited; entries for a paused
+  // (disabled) consumer are held, never dispatched.
+  const dlqRateLimitPerMinute = Number(process.env.OUTBOX_DLQ_RATE_LIMIT_PER_MINUTE ?? 60);
+  const dlqRateLimiter = new FixedWindowRateLimiter(
+    Number.isInteger(dlqRateLimitPerMinute) && dlqRateLimitPerMinute >= 1
+      ? dlqRateLimitPerMinute
+      : 60,
+    60_000
+  );
+  const dlqActor = (req: express.Request): string =>
+    req.apiKeyPrincipal
+      ? `${req.apiKeyPrincipal.tenantId}/${req.apiKeyPrincipal.keyId}`
+      : "operator";
+  const parseOptionalNonNegative = (raw: unknown): number | undefined | null => {
+    if (raw === undefined || raw === null || raw === "") return undefined;
+    const value = Number(raw);
+    return Number.isInteger(value) && value >= 0 ? value : null;
+  };
+  const dlqFilterFrom = (
+    source: Record<string, unknown>
+  ): { filter: DlqFilter & DeadLetterFilter } | { error: string } => {
+    const filter: DlqFilter & DeadLetterFilter = {};
+    if (typeof source.consumer === "string") filter.consumerId = source.consumer;
+    if (typeof source.consumer_id === "string") filter.consumerId = source.consumer_id;
+    if (typeof source.reason === "string") filter.reason = source.reason;
+    const numeric: Array<[string, "minAgeMs" | "maxAgeMs" | "minAttempts" | "maxAttempts" | "limit" | "offset"]> = [
+      ["min_age_ms", "minAgeMs"],
+      ["max_age_ms", "maxAgeMs"],
+      ["min_attempts", "minAttempts"],
+      ["max_attempts", "maxAttempts"],
+      ["limit", "limit"],
+      ["offset", "offset"],
+    ];
+    for (const [key, field] of numeric) {
+      const value = parseOptionalNonNegative(source[key]);
+      if (value === null) return { error: `${key} must be a non-negative integer` };
+      if (value !== undefined) filter[field] = value;
+    }
+    if (filter.limit !== undefined && filter.limit < 1) {
+      return { error: "limit must be a positive integer" };
+    }
+    if (Array.isArray(source.event_ids)) {
+      filter.eventIds = source.event_ids.filter((v): v is string => typeof v === "string");
+    }
+    if (Array.isArray(source.intent_ids)) {
+      const ids = source.intent_ids.map(Number);
+      if (ids.some((n) => !Number.isInteger(n) || n < 1)) {
+        return { error: "intent_ids must be positive integers" };
+      }
+      filter.intentIds = ids;
+    }
+    return { filter };
+  };
+  const sendDlqError = (res: express.Response, err: unknown) => {
+    if (err instanceof DlqRateLimitError) {
+      res.setHeader("Retry-After", String(Math.ceil(err.retryAfterMs / 1000)));
+      return res.status(429).json({ code: "rate_limited", error: err.message });
+    }
+    if (err instanceof DlqConfirmRequiredError) {
+      return res.status(400).json({ code: "confirm_required", error: err.message });
+    }
+    throw err;
+  };
+
+  app.get("/api/outbox/dlq", (req, res) => {
+    const parsed = dlqFilterFrom(req.query as Record<string, unknown>);
+    if ("error" in parsed) return res.status(400).json({ error: parsed.error });
+    return res.json(listDlq(store.outbox, parsed.filter));
+  });
+
+  app.get("/api/outbox/dlq/audit", (req, res) => {
+    const limit = parseLimit(req.query.limit, 100, 1000);
+    return res.json({ entries: store.outbox.dlqAuditLog(limit) });
+  });
+
+  app.get("/api/outbox/dlq/:id", (req, res) => {
+    const id = Number(routeId(req));
+    if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: "intent id must be a positive integer" });
+    const entry = getDlqEntry(store.outbox, id);
+    return entry ? res.json(entry) : res.status(404).json({ error: "dead-letter entry not found" });
+  });
+
+  app.post("/api/outbox/dlq/:id/replay", (req, res) => {
+    const id = Number(routeId(req));
+    if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: "intent id must be a positive integer" });
+    try {
+      const result = replayDlqEntry(store.outbox, id, {
+        actor: dlqActor(req),
+        rateLimiter: dlqRateLimiter,
+      });
+      if (result.status === "not_found") return res.status(404).json({ error: "dead-letter entry not found" });
+      if (result.status === "conflict") {
+        return res.status(409).json({ code: "conflict", error: `intent is ${result.state}, not dead`, ...result });
+      }
+      if (result.status === "held") {
+        return res.status(409).json({
+          code: "consumer_paused",
+          error: "consumer is paused (disabled) or missing; entry held in the DLQ",
+          ...result,
+        });
+      }
+      return res.json({ ok: true, ...result });
+    } catch (err) {
+      return sendDlqError(res, err);
+    }
+  });
+
+  // Batch replay: dry-run by default (exact selected/held counts, nothing
+  // changed); `execute: true` replays only the filtered set, capped.
+  app.post("/api/outbox/dlq/replay", async (req, res) => {
+    const parsed = dlqFilterFrom((req.body ?? {}) as Record<string, unknown>);
+    if ("error" in parsed) return res.status(400).json({ error: parsed.error });
+    const execute = req.body?.execute === true;
+    if (execute && !outboxDispatcher) {
+      return res.status(503).json({ error: "outbox dispatcher not configured" });
+    }
+    try {
+      const summary = await replayDeadLetters(store.outbox, {
+        filter: parsed.filter,
+        execute,
+        dispatcher: outboxDispatcher,
+        actor: dlqActor(req),
+        rateLimiter: dlqRateLimiter,
+      });
+      return res.json(summary);
+    } catch (err) {
+      return sendDlqError(res, err);
+    }
+  });
+
+  // Purge: destructive, so it requires the explicit confirmation parameter
+  // and is audit-logged. Batch-capped and rate-limited like replay.
+  app.post("/api/outbox/dlq/purge", (req, res) => {
+    const parsed = dlqFilterFrom((req.body ?? {}) as Record<string, unknown>);
+    if ("error" in parsed) return res.status(400).json({ error: parsed.error });
+    try {
+      const result = purgeDlq(store.outbox, parsed.filter, {
+        confirm: req.body?.confirm,
+        actor: dlqActor(req),
+        rateLimiter: dlqRateLimiter,
+      });
+      return res.json({ ok: true, ...result });
+    } catch (err) {
+      return sendDlqError(res, err);
+    }
   });
 
   // Reorg retraction hook, called by the dual-read reconciliation service when
