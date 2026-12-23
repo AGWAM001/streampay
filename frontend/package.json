@@ -67,6 +67,7 @@
     "toml": "4.3.0",
     "tsconfck": {
       "typescript": "$typescript"
-    }
+    },
+    "axios": "^1.22.0"
   }
 }

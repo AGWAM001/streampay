@@ -6,6 +6,9 @@
     "sdks/typescript",
     "sdks/react"
   ],
+  "overrides": {
+    "axios": "^1.22.0"
+  },
   "description": "Workspace-level scripts exposing every workflow step for contributors.",
   "scripts": {
     "test":        "cargo test -p streampay-contract --locked",

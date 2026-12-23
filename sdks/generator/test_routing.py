@@ -17,7 +17,7 @@ SPEC_PATH = ROOT / "sdks" / "spec" / "streampay.spec.json"
 
 class RoutingEmitterTest(unittest.TestCase):
     def setUp(self) -> None:
-        raw = json.loads(SPEC_PATH.read_text())
+        raw = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
         self.spec = ir.parse_spec(raw)
         self.files = emit_routing.outputs(self.spec, self.spec.fingerprint, [])
         self.table = json.loads(self.files[emit_routing.ROUTING_JSON])
@@ -51,7 +51,7 @@ class RoutingEmitterTest(unittest.TestCase):
         self.assertEqual(self.files, again)
         for path, content in sorted(self.files.items()):
             self.assertTrue(path.exists(), f"missing generated file {path}")
-            self.assertEqual(path.read_text(), content, f"stale generated file {path}")
+            self.assertEqual(path.read_text(encoding="utf-8"), content, f"stale generated file {path}")
 
     def test_sdks_export_the_routing_table(self) -> None:
         ts = self.files[ROOT / "sdks" / "typescript" / "src" / "routing.ts"]

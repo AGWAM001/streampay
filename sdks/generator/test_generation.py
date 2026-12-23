@@ -89,9 +89,14 @@ ARTIFACTS = {
     "sdks/java/src/main/java/com/streampay/sdk/model/WithdrawEntry.java",
     "sdks/java/src/main/java/com/streampay/sdk/model/WithdrawOutcome.java",
     "sdks/python/src/streampay/_generated.py",
+    "sdks/python/src/streampay/_routing.py",
     "sdks/python/streampay/_generated.py",
+    "sdks/python/streampay/_routing.py",
     "sdks/rust/src/generated.rs",
+    "sdks/rust/src/routing.rs",
+    "sdks/spec/routing.json",
     "sdks/typescript/src/generated.ts",
+    "sdks/typescript/src/routing.ts",
     "sdks/typescript/src/methods.ts",
 }
 

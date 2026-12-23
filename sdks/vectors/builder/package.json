@@ -12,5 +12,8 @@
   },
   "dependencies": {
     "@stellar/stellar-sdk": "17.2.1"
+  },
+  "overrides": {
+    "axios": "^1.22.0"
   }
 }

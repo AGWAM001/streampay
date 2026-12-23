@@ -13,7 +13,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Keypair,
-  Networks,
   TransactionBuilder,
   rpc,
   type Transaction,
@@ -76,7 +75,6 @@ const MAINNET_REFUSED =
   APP_NETWORK_LABEL !== "testnet" ||
   !isTestnetPassphrase(CONFIGURED_PASSPHRASE) ||
   !isTestnetPassphrase(SANDBOX_NETWORK_PASSPHRASE);
-const EPHEMERAL_SIGNING_DOMAIN = "playground-ephemeral-testnet";
 
 const COPY = {
   back: "← Back to StreamPay",
@@ -265,6 +263,8 @@ function Playground() {
     if (!decoded) return;
     const target = findPlaygroundMethod(decoded.contract, decoded.method);
     if (!target) return;
+    // Share-link state lives in the URL (external system); hydrate once on mount.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setContract(target.contract);
     setMethodName(target.name);
     setValues({
