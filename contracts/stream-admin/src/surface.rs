@@ -1010,10 +1010,10 @@ impl Branch {
         }
     }
 
-    /// Whether this branch can fire. No admin branch is defensive today:
-    /// every admin branch guards a caller-visible validation, so all are
-    /// reachable; the match arm exists so a future defensive branch is
-    /// declared explicitly instead of silently defaulting.
+    /// Whether this branch can fire. The defensive branches below carry
+    /// invariant-protected guards that no test can reach from valid state;
+    /// every other admin branch guards a caller-visible validation and is
+    /// reachable. The exact set is pinned by the error-surface tests.
     pub const fn reachability(self) -> Reachability {
         match self {
             // Invariant-protected guards, as in the core registry: for every
@@ -1036,5 +1036,32 @@ impl Branch {
 /// Funnel an expected failure through its branch. In non-test builds this
 /// is exactly the error it returns.
 pub fn reject(branch: Branch) -> StreamError {
+    #[cfg(test)]
+    trace::record(branch);
     branch.error()
+}
+
+/// Test-only branch trace (mirrors the core registry's trace).
+#[cfg(test)]
+pub mod trace {
+    use super::Branch;
+    use std::cell::RefCell;
+    use std::thread_local;
+    use std::vec::Vec;
+
+    thread_local! {
+        static HITS: RefCell<Vec<Branch>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub fn record(branch: Branch) {
+        HITS.with(|hits| hits.borrow_mut().push(branch));
+    }
+
+    pub fn drain() -> Vec<Branch> {
+        HITS.with(|hits| core::mem::take(&mut *hits.borrow_mut()))
+    }
+
+    pub fn clear() {
+        HITS.with(|hits| hits.borrow_mut().clear());
+    }
 }

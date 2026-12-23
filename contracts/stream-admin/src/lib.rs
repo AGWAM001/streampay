@@ -104,6 +104,14 @@ mod sponsor_test;
 #[cfg(test)]
 mod withdraw_many_test;
 
+#[cfg(test)]
+mod admin_boundary_test;
+#[cfg(test)]
+mod migration_test;
+
+#[cfg(test)]
+mod error_surface_test;
+
 pub use governance::{GovernanceAction, Proposal};
 
 /// Storage keys for the admin contract's own instance storage.
@@ -429,7 +437,7 @@ impl StreamAdmin {
             .get(&AdminDataKey::Governor)
             .unwrap();
         if caller != &governor {
-            return Err(StreamError::NotGovernor);
+            return Err(surface::reject(Branch::GovernorNotAllowed));
         }
         caller.require_auth();
         Ok(())
@@ -2261,7 +2269,7 @@ impl StreamAdmin {
                 // entry. Reporting it as a skip would leave the ledger claiming
                 // that money left when nothing moved, so the whole call
                 // reverts and the host discards every entry's effects instead.
-                return Err(StreamError::RecipientPayoutFailed);
+                return Err(surface::reject(surface::Branch::RecipientPayoutFailed));
             }
             let entry = match result {
                 Ok(amount) => {

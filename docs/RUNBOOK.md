@@ -1316,3 +1316,83 @@ the caller rather than relaxing the fleet's gates. `wait_ms` is capped by
 `ANALYTICS_MAX_WAIT_MS`; increasing either only masks a slow writer and consumes
 request capacity. Once healthy, verify a request at the current ledger succeeds
 and reports `waited_ms` consistent with actual catch-up.
+
+## 11. Lag SLO Burn-Rate Alert Triage (issue #828)
+
+Alerts are emitted through the outbox as `slo_alert` events (see
+`docs/INDEXER_OPERATIONS.md` §11 for definitions, thresholds, and the
+freshness header contract). Each payload names `surface` (`ingest`,
+`analytics`, `webhook`, or `delivery`), `rule` (`fast-burn`, `slow-burn`,
+`alert-delivery-lag`), `severity`, `state` (`firing`/`resolved`), `cause`,
+`burn_rate`, `windows`, and `as_of_ledger`. `cause: "upstream_rpc"` means
+every RPC endpoint was unhealthy at the last sample; `cause: "indexer_fault"`
+means RPC was healthy and the lag is local. Alert dedupe and cooldown live
+in persistent state, so a restart does not re-page an already firing alert;
+catch-up after a restart suppresses burn alerts until ingestion is caught up
+(or `SLO_RESTART_SUPPRESSION_MS` expires), and a `resolved` event is sent
+when the condition clears.
+
+### `ingest` fast-burn (page) / slow-burn (ticket)
+
+- **Meaning**: indexed ledger freshness is advancing too slowly: `ingest`
+  lag exceeds its stale threshold for the burn windows (fast: 5 min + 1 h at
+  14.4x; slow: 30 min + 1 h at 6x). Ledger lag counts both wall-clock time
+  since last indexed progress and `(healthy RPC tip - lastLedger) * 5 s`.
+- **First checks**: `curl -s http://localhost:8787/api/slo/status`; compare
+  `surfaces.ingest.latest_lag_ms` with `SLO_INGEST_STALE_AFTER_MS` and inspect
+  `delivery`. Check `/api/health`/RPC endpoint health and `cause` in the
+  payload: `upstream_rpc` means a node/outage problem (fail over or wait for
+  the RPC), `indexer_fault` means ingestion is stuck or slow locally (check
+  the pipeline tick logs, shutdown/drain state, dense windows, and database
+  locks). Confirm `GET /api/health` freshness headers/field age.
+- **When safe to ignore**: during a planned maintenance window configured
+  with `SLO_MAINTENANCE_FROM_MS`/`SLO_MAINTENANCE_UNTIL_MS` (status shows
+  `state: "suppressed"` and `maintenance`), or briefly during restart/backfill
+  catch-up while `suppressed` is true. Do not ignore a firing alert outside a
+  declared window; do not silence it by raising thresholds without a plan.
+
+### `analytics` fast-burn (page) / slow-burn (ticket)
+
+- **Meaning**: the worst analytics materialized-view watermark staleness
+  exceeds `SLO_ANALYTICS_STALE_AFTER_MS` long enough to burn the budget.
+- **First checks**: `curl -s http://localhost:8787/api/slo/status` and inspect
+  `surfaces.analytics.state`, `latest_lag_ms`, and `error_budget`. Use
+  `last_error` and analytics refresh logs/`/api/analytics` views to see
+  whether the refresher is failing, dirty/rebuilding after a reorg, or
+  saturated (`docs/INDEXER_OPERATIONS.md` analytics alerts). Check whether
+  the `ingest` surface is also lagging; if ingestion is behind, fix that
+  first.
+- **When safe to ignore**: a declared maintenance window or a known
+  reorg/rebuild where the rebuild is progressing normally; the dirty/retracted
+  state and recovery steps are in `docs/INDEXER_OPERATIONS.md` §5/§7. Never
+  ignore a silent flat watermark with refresh errors.
+
+### `webhook` fast-burn (page) / slow-burn (ticket)
+
+- **Meaning**: oldest pending outbox delivery age exceeds
+  `SLO_WEBHOOK_STALE_AFTER_MS` (default 60 s). Events are not reaching
+  consumers fast enough; reads may be fresh while delivery is behind.
+- **First checks**: `curl -s http://localhost:8787/api/outbox/stats`,
+  `/api/outbox/consumers`, and `/api/outbox/intents?state=dead`; check
+  `streampay_outbox_dispatch_total` and `/api/slo/status` `delivery`
+  (`dead`, `pending`, `oldest_pending_age_ms`, `meta_alert`). A slow or
+  throttled consumer, a disabled consumer, or a saturated dispatcher is the
+  usual cause; replay dead letters after the endpoint recovers.
+- **When safe to ignore**: a declared maintenance window or a planned
+  consumer-side maintenance with the consumer disabled intentionally; confirm
+  in `delivery`/consumer status. Otherwise this alert can precede dead
+  letters, so treat it as actionable.
+
+### `delivery` / `alert-delivery-lag` (ticket, meta-alert)
+
+- **Meaning**: the alert delivery path itself is degraded — outbox has dead
+  letters or oldest pending age exceeds `SLO_META_ALERT_OUTBOX_LAG_MS`
+  (default 5 min). It is emitted both to the outbox and logged locally so a
+  broken alert path is never silent. `cause` is `alert_delivery`.
+- **First checks**: inspect `/api/outbox/intents?state=dead` and consumer
+  health, then follow the outbox remediation in §5. Verify alert events are
+  being produced and delivered; if the outbox is wedged, alerts may be visible
+  only in the local log fallback until it is restored.
+- **When safe to ignore**: only while a declared maintenance window or a
+  planned outbox replay is in progress and you are watching dead letters;
+  resolve the outbox bottleneck so burn alerts can reach the on-call path.

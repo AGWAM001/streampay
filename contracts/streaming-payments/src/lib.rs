@@ -65,7 +65,7 @@
 //! - A dispute freezes cancel/top-up only: accrual keeps running and the
 //!   recipient can always withdraw accrued funds, dispute or not.
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testutils"))]
 extern crate std;
 
 #[cfg(test)]
@@ -77,6 +77,8 @@ mod clock_skew_test;
 mod differential_harness;
 #[cfg(test)]
 mod differential_test;
+#[cfg(test)]
+mod error_surface_test;
 
 #[cfg(test)]
 mod atomic_nft_test;
@@ -93,6 +95,9 @@ pub mod hooks;
 #[cfg(test)]
 mod hostile_token_fuzz_test;
 mod lineage;
+#[cfg(any(test, feature = "testutils"))]
+pub mod migration;
+#[cfg(not(any(test, feature = "testutils")))]
 mod migration;
 mod nft_link;
 pub mod oracle;
@@ -156,6 +161,8 @@ pub use streampay_types::{LineageChild, LineageInput};
 pub use streampay_types::{PeriodSpend, SponsorConfig};
 // `streamed_at` is re-exported for the fuzz target and downstream rate
 // calculators: it is a pure function requiring no `Env`.
+#[cfg(any(test, feature = "testutils"))]
+pub use stream::DataKey;
 pub use stream::{
     streamed_amount_at_segments, streamed_at, AssetTransfer, BatchEntry, ClaimFailure,
     MigrationStatus, OwnershipRole, PageBounds, PendingOwnership, PendingRateChange,
@@ -167,7 +174,11 @@ pub use stream::{
     RATE_PROPOSAL_TTL_SECONDS, STREAM_RECORD_VERSION_V1, STREAM_RECORD_VERSION_V2,
     TARGET_SCHEMA_VERSION,
 };
-pub use treasury::{fee_amount, FeeScan, Treasury, TreasuryStatus, BPS_DENOMINATOR, MAX_FEE_BPS};
+#[cfg(any(test, feature = "testutils"))]
+pub use treasury::StreamFeeRecord;
+pub use treasury::{
+    fee_amount, FeeScan, Treasury, TreasuryStatus, BPS_DENOMINATOR, MAX_FEE_BPS,
+};
 
 #[cfg_attr(
     not(target_family = "wasm"),
@@ -4530,20 +4541,21 @@ impl StreamingPayments {
         if parent.status != StreamStatus::Active {
             return Err(surface::reject(Branch::StreamNotActive));
         }
-        let first_id = stream::reserve_stream_ids(&env, 2)?;
-        let second_id = first_id.checked_add(1).ok_or(StreamError::MathOverflow)?;
-        let mut first_stream = first.stream;
-        first_stream.id = first_id;
-        let mut second_stream = second.stream;
-        second_stream.id = second_id;
         let first = lineage::Planned {
-            stream: first_stream,
+            stream: first.stream,
             segments: first.segments,
         };
         let second = lineage::Planned {
-            stream: second_stream,
+            stream: second.stream,
             segments: second.segments,
         };
+        lineage::validate_split(&env, parent_id, &parent, &first, &second)?;
+        let first_id = stream::reserve_stream_ids(&env, 2)?;
+        let second_id = first_id.checked_add(1).ok_or(StreamError::MathOverflow)?;
+        let mut first = first;
+        first.stream.id = first_id;
+        let mut second = second;
+        second.stream.id = second_id;
         Self::retire_lineage_parent(&env, &parent);
         Self::persist_lineage_child(&env, &first, &parent);
         Self::persist_lineage_child(&env, &second, &parent);
@@ -4586,13 +4598,14 @@ impl StreamingPayments {
         if first.status != StreamStatus::Active || second.status != StreamStatus::Active {
             return Err(surface::reject(Branch::StreamNotActive));
         }
-        let merged_id = stream::reserve_stream_ids(&env, 1)?;
-        let mut merged_stream = merged.stream;
-        merged_stream.id = merged_id;
         let merged = lineage::Planned {
-            stream: merged_stream,
+            stream: merged.stream,
             segments: merged.segments,
         };
+        lineage::validate_merge(&env, first_id, second_id, &first, &second, &merged)?;
+        let merged_id = stream::reserve_stream_ids(&env, 1)?;
+        let mut merged = merged;
+        merged.stream.id = merged_id;
         Self::retire_lineage_parent(&env, &first);
         Self::retire_lineage_parent(&env, &second);
         Self::persist_lineage_child(&env, &merged, &first);

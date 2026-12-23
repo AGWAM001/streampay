@@ -430,7 +430,7 @@ impl Branch {
     /// Every branch, in declaration order. The matrix test walks this list and
     /// the coverage test requires each [`StreamError`] variant to be produced by
     /// one of these (or retired).
-    pub const ALL: [Branch; 174] = [
+    pub const ALL: [Branch; 123] = [
         Branch::CreateDepositNonPositive,
         Branch::CreateStartTimeInPast,
         Branch::CreateInvalidTimeRange,
@@ -444,9 +444,7 @@ impl Branch {
         Branch::TopUpDepositOverflow,
         Branch::CancelDuringDispute,
         Branch::TopUpDuringDispute,
-        Branch::RaiseDisputeAlreadyActive,
         Branch::DisputeNotOpen,
-        Branch::ExpireDisputeTooEarly,
         Branch::ResolveCallerNotSender,
         Branch::StreamNotFound,
         Branch::StreamNotActive,
@@ -461,24 +459,10 @@ impl Branch {
         Branch::AcceptGovernorNotNominee,
         Branch::WithdrawTreasuryAmountNonPositive,
         Branch::WithdrawTreasuryExceedsBalance,
-        Branch::RegisterLimitNonPositive,
         Branch::SponsoredWithdrawAmountNonPositive,
         Branch::SponsoredWithdrawAmountExceedsAvailable,
-        Branch::SponsorNotFound,
-        Branch::SponsorInactive,
-        Branch::BeneficiaryNotEnrolled,
-        Branch::ClaimExpired,
-        Branch::ClaimNonceReplay,
-        Branch::SponsorBudgetPeriodExceeded,
-        Branch::SponsorBudgetBeneficiaryExceeded,
         Branch::IntentNotFound,
         Branch::IntentNotPending,
-        Branch::IntentNotYetExecutable,
-        Branch::IntentExpired,
-        Branch::IntentNotCancellable,
-        Branch::ScheduleInvalidParameters,
-        Branch::IntentParamsMismatch,
-        Branch::IntentNotExpired,
         Branch::CreateDepositTransferFailed,
         Branch::TopUpTransferFailed,
         Branch::RecipientPayoutFailed,
@@ -517,25 +501,11 @@ impl Branch {
         Branch::OraclePublishersNotConfigured,
         Branch::OracleReportTooOld,
         Branch::NotOraclePublisher,
-        Branch::ProposeNotAuthorized,
-        Branch::ProposeInvalidTarget,
-        Branch::ProposeAlreadyPending,
-        Branch::AcceptNotTarget,
-        Branch::OwnershipProposalExpired,
-        Branch::NoPendingOwnership,
-        Branch::CancelProposalNotProposer,
         Branch::GovernanceAlreadyInitialized,
         Branch::GovernanceTimelockRequired,
         Branch::AdminApplyNotAdmin,
-        Branch::RateProposeNotAuthorized,
-        Branch::RateProposalAmountNonPositive,
         Branch::RateProposalWindowElapsed,
-        Branch::RateProposalPending,
-        Branch::RateAcceptNotTarget,
         Branch::RateAcceptStaleParties,
-        Branch::RateProposalExpired,
-        Branch::NoPendingRateChange,
-        Branch::RateCancelNotProposer,
         Branch::RateReserveOverflow,
         Branch::RateSegmentSumOverflow,
         Branch::RateHeadroomUnderflow,
@@ -545,19 +515,9 @@ impl Branch {
         Branch::RateTopUpTransferFailed,
         Branch::RateRefundFailed,
         Branch::SchemaVersionUnsupported,
-        Branch::SenderTransferNotFound,
-        Branch::SenderTransferExpired,
-        Branch::SenderTransferNotExpired,
-        Branch::SenderTransferNonceMismatch,
-        Branch::SenderTransferPending,
-        Branch::SenderTransferNotConsenter,
         Branch::RefundTargetNotSender,
         Branch::RefundTargetUnchanged,
-        Branch::WithdrawManyEmpty,
-        Branch::WithdrawManyTooLarge,
-        Branch::WithdrawManyDuplicateIds,
         Branch::WithdrawManyNotStreamRecipient,
-        Branch::WithdrawManyTotalOverflow,
         Branch::PauseNotAuthorized,
         Branch::PauseAlreadyPaused,
         Branch::ResumeNotPaused,
@@ -573,10 +533,6 @@ impl Branch {
         Branch::ConditionExpired,
         Branch::ConditionAlreadyRegistered,
         Branch::ConditionNotFound,
-        Branch::ConditionAlreadySatisfied,
-        Branch::InvalidConditionThreshold,
-        Branch::NotConditionPublisher,
-        Branch::ConditionAttestationStale,
         Branch::TemplateNotFound,
         Branch::TemplateAlreadyApproved,
         Branch::TemplateVersionMismatch,
@@ -588,19 +544,12 @@ impl Branch {
         Branch::HookExecutionFailed,
         Branch::InvalidHookSelector,
         Branch::CreateDepositBelowMinimum,
-        Branch::ScheduleDepositBelowMinimum,
         Branch::WithdrawBelowMinimum,
         Branch::WithdrawMaxBelowMinimum,
         Branch::SweepStreamActive,
         Branch::SweepGraceNotElapsed,
         Branch::SweepStreamEncumbered,
         Branch::LineageStreamEncumbered,
-        Branch::SplitAllocationOutOfRange,
-        Branch::SplitEndBeforeParent,
-        Branch::SplitDurationTooLong,
-        Branch::LineageWindowElapsed,
-        Branch::MergeSameStream,
-        Branch::MergeIncompatible,
         Branch::LineageConservationViolated,
         Branch::CreateWithNftMintFailed,
         Branch::CreateWithNftLinkMismatch,
@@ -941,9 +890,12 @@ impl Branch {
             Branch::HookNotFound => &["unregister_hook"],
             Branch::HookReentrancyBlocked | Branch::HookExecutionFailed => &["dispatch_hook"],
             // ------------------------------------------- stream lineage (#197)
-            Branch::LineageStreamEncumbered
-            | Branch::LineageWindowElapsed
-            | Branch::LineageConservationViolated => &["split_stream", "merge_streams"],
+            Branch::LineageStreamEncumbered | Branch::LineageWindowElapsed => {
+                &["split_stream", "merge_streams"]
+            }
+            Branch::LineageConservationViolated => {
+                &["admin_apply_lineage_split", "admin_apply_lineage_merge"]
+            }
             Branch::SplitAllocationOutOfRange
             | Branch::SplitEndBeforeParent
             | Branch::SplitDurationTooLong => &["split_stream"],
@@ -1574,7 +1526,7 @@ impl Branch {
             | Branch::CancelSplitOverflow
             | Branch::RateSegmentSumOverflow
             | Branch::RateHeadroomUnderflow
-            | Branch::WithdrawManyTotalOverflow
+            | Branch::WithdrawManyTotalOverflow => Reachability::Defensive,
             // `MigrationConservationTotalMismatch` is Reachable (the
             // default below) even though an honest import cannot produce
             // it: Merkle proofs bind every imported record to the exported
@@ -1585,13 +1537,9 @@ impl Branch {
             // matrix probe reaches it the way reality would — through a
             // stored session whose total no longer matches the imported
             // pages (a corrupted write, or a record-value change between
-            // export and import).
-            // `lineage::check_conservation` re-derives, from the planned
-            // records, an identity the construction already guarantees: clipped
-            // segments accrue exactly the input history, and each tail carries
-            // exactly its share of `deposit - accrued`.
-            | Branch::LineageConservationViolated => Reachability::Defensive,
-
+            // export and import). `LineageConservationViolated` is Reachable
+            // too: the core re-checks the admin's split/merge payload before
+            // applying it (#837), so a malformed payload fires that branch.
             _ => Reachability::Reachable,
         }
     }
@@ -1626,7 +1574,7 @@ pub const RETIRED_CODES: &[StreamError] = &[
 /// code path itself.
 #[inline]
 pub fn reject(branch: Branch) -> StreamError {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testutils"))]
     trace::record(branch);
     branch.error()
 }
@@ -1636,7 +1584,7 @@ pub fn reject(branch: Branch) -> StreamError {
 /// The trace is thread-local: `cargo test` runs each test on its own thread and
 /// the contract executes synchronously on the caller's thread, so the matrix
 /// test observes exactly the branches it triggers — never a concurrent test's.
-#[cfg(test)]
+#[cfg(any(test, feature = "testutils"))]
 pub mod trace {
     use super::Branch;
     use std::cell::RefCell;

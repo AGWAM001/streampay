@@ -80,11 +80,18 @@ claim-all is `recipient_streams` paging plus chunked `withdraw_many`
 The split deleted three core test suites that do not fit either crate
 as-is; restoring them is tracked here rather than silently dropped:
 
-- `error_surface_test.rs` (3,047 lines, 6 tests): the exhaustive
-  per-branch firing matrix. The generated error-surface doc now asserts
-  every error code has at least one branch in the core or admin registry,
-  but per-branch reachability/firing, retired-code, duplicate, and
-  exact-defensive-set proofs are not currently enforced.
+- `error_surface_test.rs`: restored split-aware (issue #830) in
+  `contracts/streaming-payments/src/error_surface_test.rs` and
+  `contracts/stream-admin/src/error_surface_test.rs`. Every reachable branch
+  in each registry fires through its real entrypoint in the owning crate with
+  the exact `StreamError` asserted (admin cross-contract branches fire
+  through the wired core call and assert the core trace). Both suites prove
+  retired codes unreachable in either registry, reject duplicate
+  `(entrypoint, condition)` pairs within a registry and cross-crate under a
+  different branch name, pin the exact defensive sets (core 5, admin 6) and
+  registry lengths (core 123, admin 119); a branch added without a firing
+  probe fails the matrix. `docs/ERROR_SURFACE.md` is regenerated from the
+  registries by the generator example.
 - `schema_guard_test.rs` (1,469 lines, 1 test): restored as a
   source-derived gate, `scripts/schema_fingerprint.py`, rather than a
   cargo test in either crate — it derives the fingerprint over core +
@@ -99,11 +106,18 @@ as-is; restoring them is tracked here rather than silently dropped:
   renumbered error, reordered variants) are proven by
   `python3 scripts/schema_fingerprint.py --self-test`. `storage_golden`
   remains complementary: committed XDR fixtures and upgrade replay.
-- `migration_test.rs` (664 lines, 10 tests): emergency export/import
-  Merkle-proof, tamper, replay, and conservation tests. The migration
-  entrypoints still ship in core; the suite needs re-homing into the
-  admin crate (it drives governance, which now lives there) with the
-  core's migration hash helpers exposed for tests.
+- `migration_test.rs`: re-homed into `contracts/stream-admin/src/migration_test.rs`
+  (issue #832) and driving the real core + admin pair through governance.
+  It covers export/import round-trip and state replay, proof-depth boundaries
+  (single, many and empty sets), tamper of amount/recipient/stream id/page
+  proof, replay of a consumed proof and page, truncation/omission,
+  target-not-fresh, out-of-order import, partial import retry, exact
+  conservation totals, and governance timelock/unauthorized attempts. Core
+  exposes `migration::{leaf_hash, merkle_root, node_hash, record_key,
+  record_value}` and `StreamFeeRecord` only under `cfg(test)`/`feature =
+  "testutils"`, so no production Wasm code or public API is added. An
+  optimized Wasm size measurement could not be produced in the contributor
+  environment (stellar-cli v30 unavailable); the PR states this limitation.
 - Smaller losses: 3 schedule operation-ordering golden tests (goldens
   remain in core, orphaned), 2 lineage tests, and a handful of
   dust/reputation/differential tests. `governance_property_test.rs` was

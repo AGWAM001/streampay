@@ -45,6 +45,7 @@ import { AnalyticsMetrics } from "./analytics/metrics.js";
 import { AnalyticsRefresher } from "./analytics/refresh.js";
 import { registerAnalyticsRoutes, type AnalyticsApiConfig } from "./analytics/api.js";
 import { ANALYTICS_ENV, DEFAULT_ANALYTICS_CONFIG } from "./analytics/types.js";
+import { SloService, outboxAlertSink, parseSloConfig, type Freshness, type ReadSurface, type SloStatus } from "./slo.js";
 import { GrpcIndexerServer } from "./grpc/server.js";
 import { loadRotationConfig, rpcAuthHeaders } from "./secrets/config.js";
 import { WebhookKeyRotation } from "./secrets/rotation.js";
@@ -142,6 +143,11 @@ export interface IngestStats {
  * the environment and left out of `createApp` calls from tests — an unconfigured
  * app answers 503 on that route instead of failing to boot.
  */
+/** SLO status + freshness provider surfaced through the HTTP API (issue #828). */
+export interface SloApiConfig {
+  service: SloService;
+}
+
 export interface ProofConfig {
   networkPassphrase: string;
   contractId: string;
@@ -328,7 +334,8 @@ export function createApp(
   anomalyApi?: AnomalyApiConfig,
   analyticsApi?: AnalyticsApiConfig,
   apiKeysApi?: ApiKeysApiConfig,
-  auditExport?: AuditExportConfig
+  auditExport?: AuditExportConfig,
+  sloApi?: SloApiConfig
 ): express.Express {
   // Before the upstream transports were added, slots 8–10 held the webhook,
   // anomaly and analytics configs. Recognise those shapes while retaining the
@@ -345,6 +352,24 @@ export function createApp(
   const app = express();
   app.set("trust proxy", analyticsApi?.trustProxyHops ?? 0);
   app.use(express.json());
+
+  // Freshness contract (issue #828): every read API answer carries the ledger
+  // it was computed from, the lag in seconds, and whether that lag exceeds the
+  // configured staleness threshold. The same values are documented in
+  // docs/INDEXER_OPERATIONS.md §11.
+  if (sloApi) {
+    app.use((req: express.Request, res: express.Response, next: express.NextFunction) => {
+      if (req.method === "GET" && !req.path.startsWith("/metrics")) {
+        const surface: ReadSurface = req.path.startsWith("/graphql") ? "graphql" : "rest";
+        const freshness: Freshness = sloApi.service.freshness(surface);
+        res.setHeader("X-StreamPay-As-Of-Ledger", freshness.as_of_ledger === null ? "unknown" : String(freshness.as_of_ledger));
+        res.setHeader("X-StreamPay-Lag-Seconds", freshness.lag_seconds.toFixed(1));
+        res.setHeader("X-StreamPay-Stale", freshness.stale ? "true" : "false");
+        res.setHeader("X-StreamPay-Freshness-Surface", freshness.surface);
+      }
+      next();
+    });
+  }
 
   // Scoped API keys (#811): when configured, every non-allow-listed route
   // requires a key carrying the route's scope, inside its per-key rate
@@ -374,7 +399,15 @@ export function createApp(
       ingest: ingestStats?.() ?? null,
       rpcEndpoints: rpcHealth?.() ?? [],
       checkpointSigner: proofConfig?.signer.publicKey() ?? null,
+      ...(sloApi ? { freshness: sloApi.service.freshness("rest") } : {}),
     });
+  });
+
+  // GET /api/slo/status — current burn, error budget remaining and per-surface
+  // state for the lag SLOs (issue #828).
+  app.get("/api/slo/status", (_req, res) => {
+    if (!sloApi) return res.status(503).json({ error: "slo status is not configured", code: "slo_unavailable" });
+    return res.json(sloApi.service.status() satisfies SloStatus);
   });
 
   // GET /events/stream (SSE push endpoint)
@@ -1504,10 +1537,25 @@ export async function run(): Promise<void> {
     waitPollMs: envInt(ANALYTICS_ENV.waitPollMs, DEFAULT_ANALYTICS_CONFIG.waitPollMs),
     throughputBudgetPerSecond: envInt(ANALYTICS_ENV.budgetEps, DEFAULT_ANALYTICS_CONFIG.throughputBudgetPerSecond),
   };
+  // Lag SLO configuration (issue #828): parsed before the store opens so an
+  // invalid threshold fails startup loudly instead of surfacing as a bad page.
+  const { config: sloConfig, maintenanceWindow } = parseSloConfig(process.env);
   const store = new StreamStore(dbPath, {
     webhookCipher,
     analytics: { config: analyticsConfig, historyStartLedger: initialLedger, certifyHistory: analyticsEnabled },
   });
+  const sloService = new SloService(
+    sloConfig,
+    {
+      getState: (key) => store.getState(key),
+      setState: (key, value) => store.setState(key, value),
+    },
+    outboxAlertSink((event) => store.outbox.enqueueEvent(event))
+  );
+  if (maintenanceWindow) sloService.setMaintenance(maintenanceWindow.fromMs, maintenanceWindow.untilMs);
+  // A restart drops pre-restart samples and suppresses burn alerts until the
+  // pipeline reports caught-up, so a backfill never pages the on-call engineer.
+  sloService.noteRestart("process_start");
   // Governance coverage is NOT seeded from the configured start ledger
   // (#803 review): an empty journal certifies nothing. The pipeline
   // certifies coverage window by window as governance-filtered reads
@@ -1754,6 +1802,46 @@ export async function run(): Promise<void> {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
 
+  // Sample the three latency SLIs and evaluate burn-rate rules once per
+  // configured interval. The sampler reads only public store/manager views.
+  let sloLastLedger = Number(store.getState("lastLedger") ?? 0);
+  let sloLastProgressAt = Date.now();
+  const sampleSlo = (): void => {
+    const now = Date.now();
+    const health = manager.getHealth();
+    const healthy = health.filter((endpoint) => endpoint.healthy);
+    sloService.setRpcHealthy(health.length === 0 ? null : healthy.length > 0);
+    const lastLedger = Number(store.getState("lastLedger") ?? 0);
+    if (lastLedger !== sloLastLedger) {
+      sloLastLedger = lastLedger;
+      sloLastProgressAt = now;
+    }
+    const tip = healthy.reduce((max, endpoint) => Math.max(max, endpoint.latestLedger), 0);
+    // A Stellar ledger closes roughly every 5 seconds; count ledger lag in
+    // wall-clock seconds as well as the age of the last progress.
+    const ledgerLagMs = lastLedger > 0 && tip > lastLedger ? (tip - lastLedger) * 5_000 : 0;
+    const ingestLagMs = Math.max(now - sloLastProgressAt, ledgerLagMs);
+    sloService.record("ingest", { atMs: now, lagMs: ingestLagMs, ledger: lastLedger > 0 ? lastLedger : null });
+
+    let analyticsLagMs = 0;
+    try {
+      const snapshot = store.analytics.snapshot();
+      for (const view of snapshot.views) analyticsLagMs = Math.max(analyticsLagMs, view.staleness.lag_ms);
+    } catch {
+      // Analytics can be disabled; treat an unavailable view as no signal.
+    }
+    sloService.record("analytics", { atMs: now, lagMs: analyticsLagMs, ledger: lastLedger > 0 ? lastLedger : null });
+
+    const outboxStats = store.outbox.stats();
+    sloService.record("webhook", {
+      atMs: now,
+      lagMs: outboxStats.oldestPendingAgeMs,
+      ledger: lastLedger > 0 ? lastLedger : null,
+    });
+    sloService.evaluate({ nowMs: now, outbox: outboxStats });
+  };
+  const sloSampleTimer = sloConfig.enabled ? setInterval(sampleSlo, sloConfig.sampleIntervalMs) : undefined;
+
   const app = createApp(
     store,
     dispatcher,
@@ -1800,7 +1888,8 @@ export async function run(): Promise<void> {
           defaultHourlyQuota: envInt("INDEXER_API_DEFAULT_HOURLY_QUOTA", 10_000),
         }
       : undefined,
-    auditExport
+    auditExport,
+    { service: sloService }
   );
   if (process.env.INDEXER_API_KEYS_ENABLED === "1" && !process.env.INDEXER_API_ADMIN_TOKEN?.trim()) {
     console.warn(
@@ -1812,6 +1901,11 @@ export async function run(): Promise<void> {
   async function poll(): Promise<void> {
     lastTick = await pipeline.runTick();
     if (!lastTick.ok) throw new Error(`ingest tick failed: ${lastTick.error ?? "unknown error"}`);
+    if (lastTick.caughtUp) {
+      // Catch-up finished: release restart suppression and re-baseline SLIs.
+      sloService.noteCatchUpComplete();
+      sloLastProgressAt = Date.now();
+    }
     if (!lastTick.caughtUp) {
       console.warn(`[indexer] tick stopped at ledger ${lastTick.resumeAt ?? "?"} with a lagging endpoint or dense window; resuming next tick`);
     }
@@ -1862,6 +1956,7 @@ export async function run(): Promise<void> {
     stopAccepting: () => {
       shuttingDown = true;
       clearInterval(pollTimer);
+      if (sloSampleTimer) clearInterval(sloSampleTimer);
       analyticsRefresher.stop();
       server.close();
       // SSE streams never end on their own; without this `close()` would wait forever.

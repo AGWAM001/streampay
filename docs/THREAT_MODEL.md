@@ -1121,3 +1121,41 @@ attack surface against the components in §2.
 - **2026-11-19 (v1.1.0-draft)**: Extended threat model and adversary × component matrix to cover passkey-signer (Row 8: WebAuthn credential theft, assertion replay, and challenge phishing), stream-nft (Row 9: NFT ownership confusion, operator allowance abuse, and metadata spoofing), and gas sponsorship (Row 10: sponsor allowance draining, budget exhaustion, and relayer griefing). Expanded protected assets table (A-8 to A-10), added residual risks register entries (R-7 to R-9), drafted gap issues (GAP-8 and GAP-9), refreshed automated test coverage map with 24 new proving test citations across contracts, and aligned audit scope cross-links for issue #538.
 - **2026-10-16**: Added §12 (gas sponsorship adversary matrix, invariants 8-11 and residual risks) for issue #57.
 - **2026-10-15 (v1.0.0-draft)**: Initial threat model and adversary × component security matrix compiled for issue #13 / audit intake against commit `0846c879db1312d4a08bbf7099349822fc66ced4`.
+
+---
+
+## 13. Split Admin Trust Boundary (issues #441, #837)
+
+The split introduced a second deployed contract, `stream-admin`, that owns
+governance, policy, treasury, ownership/sender transfer, rate renegotiation,
+sponsor, scheduled intents, disputes, oracle-admin, lineage and
+`withdraw_many`. Core's privileged `admin_apply*` entrypoints trust only the
+one-time wired admin. This section treats a rogue contract posing as admin,
+an honest-but-buggy admin, and direct callers as first-class adversaries.
+The executable authorization matrix lives in
+`contracts/stream-admin/src/admin_boundary_test.rs` (real core + admin pair,
+exact `StreamError` assertions), and the core authorization checks are
+exercised by the same suite plus `contracts/streaming-payments/src/test.rs`
+and `error_surface_test.rs`.
+
+| Adversary | Attack | Outcome | Mitigation | Executable proof |
+|---|---|---|---|---|
+| Rogue contract posing as admin | Call any `admin_apply*`, admin setter or `admin_consume_legacy_intent` while core is unwired or wired to another admin | Rejected with `NotAuthorized`/`AdminApplyNotAdmin`; no funds move, no privileged state changes | Every admin-apply entrypoint checks the stored wired address and requires the admin's authorization | `every_admin_apply_entrypoint_refuses_unwired_and_wrong_callers`, `wired_admin_is_allowed_and_an_eoa_holding_its_address_is_not` |
+| Rogue contract / EOA | Call `set_admin_contract` directly from an EOA or another contract, or try to rewire an already-wired core | Rejected; wiring is governor-only and one-shot | Governor auth plus one-time wiring; core cross-checks the admin's `core_contract()`/`governor()` views so a mispaired admin cannot be wired | `set_admin_contract_is_governor_only_one_shot_and_rejects_mispaired_admins`, `every_admin_apply_entrypoint_refuses_unwired_and_wrong_callers` |
+| EOA holding a contract lookalike address | Spoof the admin address or bypass invoker auth via an EOA | Rejected; only the wired contract invocation is authorized | Soroban address/invoker auth checks, not caller-supplied admin parameters | `wired_admin_is_allowed_and_an_eoa_holding_its_address_is_not` |
+| Core itself / other admin | Call admin-only core entrypoints directly as the core contract or a non-admin caller | Rejected with exact codes; no privileged path through self-calls | Wired-admin gate on every admin-apply entrypoint plus core cross-checks | `every_admin_apply_entrypoint_refuses_unwired_and_wrong_callers` |
+| Honest-but-buggy admin | Replay an already-applied ownership/sender/rate/lineage payload, execute after cancellation/expiry, or submit a mismatched/stale payload | Rejected; stale/replayed payloads cannot execute twice or bind the wrong stream | Pending proposal storage, consumption on execution, expiry checks, payload/hash checks, and core validation of caller/stream/parties | `replayed_stale_and_mismatched_admin_payloads_are_refused`, governance timelock tests |
+| Honest-but-buggy admin | Submit split/merge lineage payloads that do not conserve value (wrong ids/withdrawn/claimable/refundable) | Rejected with `MathOverflow` (`LineageConservationViolated` branch); ids are not consumed and state is unchanged | Core `admin_apply_lineage_split`/`admin_apply_lineage_merge` now run `lineage::validate_split`/`validate_merge` before reserving ids | `non_conserving_split_and_merge_payloads_are_rejected_by_core`, core `error_surface_test` |
+| Honest-but-buggy admin | Execute governance proposal twice via different paths (direct + timelock), cancel/expire mid-flight, or pass boundary ids/amounts (zero, max) to core checks | Rejected by governance state machine and core validation; boundary values reach core checks as the wired admin | Proposal status/execution guards and timelock checks; core range/overflow checks unchanged | `boundary_ids_and_amounts_reach_core_checks_as_the_wired_admin`, governance suite (`governance_test`) |
+| Admin wired then core upgraded | Wiring is lost or silently changes trust to a different admin | Wiring persists across core upgrade; only the same admin is trusted | Wiring is stored in core storage and upgrade preserves storage; no rewire entrypoint exists | `set_admin_contract_is_governor_only_one_shot_and_rejects_mispaired_admins`; upgrade/storage golden tests |
+
+**Findings / posture.** The public tests above found no unfixed exploitable
+gap that lets a non-wired caller move funds or mutate privileged state. The
+core lineage conservation gap was fixed in core (`validate_split` /
+`validate_merge` reject non-conserving payloads before state changes) with
+regression coverage; core Wasm budget remains 130,048 B (the production
+code-size delta could not be measured in the contributor environment because
+stellar-cli v30 was unavailable; the new checks are existing logic moved
+ahead of id reservation, with no new public entrypoints). Any newly found
+exploitable gap must be reported privately per `SECURITY.md`, not included
+in a public PR with exploit detail.

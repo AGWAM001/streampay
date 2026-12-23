@@ -525,3 +525,115 @@ Diagnostic order that resolves most pages: `/health` (`ok`, `caughtUp`,
 | Span names, link attributes and OTLP export behaviour | `indexer/src/telemetry.ts`, `indexer/src/store.ts` |
 | Shutdown order | signal handler in `indexer/src/index.ts` |
 | Metric and endpoint names | `indexer/src/outbox/metrics.ts`, routes in `indexer/src/index.ts` |
+
+## 11. Lag SLOs, burn-rate alerts and the freshness contract (issue #828)
+
+Freshness is an explicit, enforced contract. The indexer samples three
+latency SLIs every `SLO_SAMPLE_INTERVAL_MS` (default 5 000 ms) and keeps
+in-memory history for `SLO_RETENTION_MS` (default 2 hours):
+
+| SLI surface | Definition of lag | Default stale threshold |
+|---|---|---|
+| `ingest` | `max(age of last indexed-ledger progress, (healthy RPC tip - lastLedger) * 5 s)` | `SLO_INGEST_STALE_AFTER_MS` = 30 000 ms |
+| `analytics` | worst materialized-view staleness from the analytics watermarks (`docs/ANALYTICS.md`) | `SLO_ANALYTICS_STALE_AFTER_MS` = 30 000 ms |
+| `webhook` | age of the oldest pending outbox delivery (`oldestPendingAgeMs`) | `SLO_WEBHOOK_STALE_AFTER_MS` = 60 000 ms |
+
+A sample is good when `lagMs <= staleAfterMs`. The error ratio of a window
+is `bad samples / samples`; the burn rate is `error_ratio / (1 - objective)`.
+The default objective is `SLO_OBJECTIVE` = 0.99 over a one-hour budget window
+(`windowMs = 1 h`). Error budget remaining is the fraction, remaining
+milliseconds, budget and consumed milliseconds over that window.
+
+### Burn-rate rules and alert delivery
+
+Each surface has two multi-window rules by default; every window in a rule
+must exceed its threshold before it fires:
+
+| Rule | Severity | Windows | Burn-rate threshold | Outbox event |
+|---|---|---|---|---|
+| `fast-burn` | `page` | `SLO_FAST_BURN_WINDOW_MS` (5 min) and `SLO_FAST_BURN_LONG_WINDOW_MS` (1 h) | `SLO_FAST_BURN_RATE` = 14.4 | `slo_alert` |
+| `slow-burn` | `ticket` | `SLO_SLOW_BURN_WINDOW_MS` (30 min) and `SLO_SLOW_BURN_LONG_WINDOW_MS` (1 h) | `SLO_SLOW_BURN_RATE` = 6 | `slo_alert` |
+
+Alerts are written to the transactional outbox as `slo_alert` journal events
+(`stream_id = null`) so push consumers and the normal retry/dead-letter path
+deliver them. The payload carries `rule`, `surface`, `severity`, `state`
+(`firing` or `resolved`), `dedupe_key`, `cause`, `burn_rate`, per-window
+`windows`, `as_of_ledger`, `summary`, `fired_at_ms`, and `resolved_at_ms` on
+resolution. One active alert per `(surface, rule)`; cooldown
+(`SLO_ALERT_COOLDOWN_MS` = 15 min) suppresses re-firing after resolution, and
+a repeat interval (`SLO_ALERT_REPEAT_MS` = 60 min, `0` disables repeats)
+controls reminders. A previous firing alert is resolved with a `resolved`
+event when the condition clears.
+
+Alert metadata: `cause` is `upstream_rpc` when the last RPC health sample is
+entirely unhealthy, otherwise `indexer_fault` (an explicit `cause` overrides
+both). If the alert delivery path itself is degraded — dead-lettered intents
+or pending age above `SLO_META_ALERT_OUTBOX_LAG_MS` (default 5 min) — a
+`delivery` / `alert-delivery-lag` ticket meta-alert is emitted through the
+outbox and always logged locally, so alert loss is visible rather than
+silent.
+
+### Restart, backfill and maintenance suppression
+
+At process start the service drops pre-restart SLI samples and suppresses
+alerts (`noteRestart("process_start")`) until catch-up completes (or
+`SLO_RESTART_SUPPRESSION_MS` = 30 min expires); completed catch-up resets
+the baseline, so restart/backfill cannot fire a false burn alert. Planned
+maintenance can be suppressed with `SLO_MAINTENANCE_FROM_MS` and
+`SLO_MAINTENANCE_UNTIL_MS`; the window must end after it starts. Rules with
+an empty window do not fire (`unknown`, not `healthy`).
+
+### Freshness contract for read APIs
+
+When SLO wiring is enabled, every GET read response except `/metrics`
+carries:
+
+| Header | Meaning |
+|---|---|
+| `X-StreamPay-Freshness-Surface` | `rest` or `graphql` |
+| `X-StreamPay-As-Of-Ledger` | last indexed ledger, or `unknown` before the first sample |
+| `X-StreamPay-Lag-Seconds` | measured lag in seconds, rounded to 0.1 s |
+| `X-StreamPay-Stale` | `true` when lag exceeds `SLO_READ_STALE_AFTER_MS` (default 30 s), else `false` |
+
+`GET /api/health` includes a `freshness` object with `surface`,
+`as_of_ledger`, `as_of_ms`, `lag_seconds`, `stale`, `checked_at_ms` and
+`slo_ms`. The lag advances with elapsed time since the last sample, so an
+idle reader still sees the value age. Ledger time ahead of wall clock is
+treated as zero lag; excess skew beyond `SLO_MAX_CLOCK_SKEW_MS` (default
+30 s) counts as lag so a wedged ledger clock can still turn stale.
+
+**Consumer contract:** treat `X-StreamPay-Stale: true` (or
+`freshness.stale`) as permission to degrade (show last-known data with a
+staleness warning, re-check later, or refuse to make a freshness-sensitive
+decision). A stale read is still a consistent as-of read at
+`X-StreamPay-As-Of-Ledger`; it is not corrupt. Integrators that require a
+minimum ledger should compare `as_of_ledger` themselves.
+
+`GET /api/slo/status` returns `generated_at_ms`, `enabled`, `suppressed`,
+`suppression` (`reason`, `until_ms`), `maintenance`, each surface's
+`objective`, `window_ms`, `stale_after_ms`, `state`
+(`healthy`/`at_risk`/`breaching`/`suppressed`/`unknown`), `current_burn`,
+`error_budget` (`fraction`, `remaining_ms`, `budget_ms`, `consumed_ms`),
+`latest_lag_ms`, `latest_good`, `samples`, plus `active_alerts`,
+`delivery` (`dead`, `pending`, `oldest_pending_age_ms`, `meta_alert`,
+`last_checked_at_ms`) and `freshness`. Without SLO wiring the route returns
+503 `slo_unavailable`.
+
+### Configuration and retention
+
+All thresholds are environment-configurable with the defaults above:
+`SLO_ENABLED`, `SLO_SAMPLE_INTERVAL_MS`, `SLO_RETENTION_MS`,
+`SLO_ALERT_COOLDOWN_MS`, `SLO_ALERT_REPEAT_MS`,
+`SLO_META_ALERT_OUTBOX_LAG_MS`, `SLO_RESTART_SUPPRESSION_MS`,
+`SLO_MAX_CLOCK_SKEW_MS`, `SLO_READ_STALE_AFTER_MS`,
+`SLO_INGEST_STALE_AFTER_MS`, `SLO_ANALYTICS_STALE_AFTER_MS`,
+`SLO_WEBHOOK_STALE_AFTER_MS`, `SLO_FAST_BURN_WINDOW_MS`,
+`SLO_FAST_BURN_LONG_WINDOW_MS`, `SLO_FAST_BURN_RATE`,
+`SLO_SLOW_BURN_WINDOW_MS`, `SLO_SLOW_BURN_LONG_WINDOW_MS`,
+`SLO_SLOW_BURN_RATE`, `SLO_OBJECTIVE`, `SLO_MAINTENANCE_FROM_MS`,
+`SLO_MAINTENANCE_UNTIL_MS`. Invalid values (non-numeric, negative/zero
+where positive is required, thresholds out of range, maintenance end not
+after start, or retention shorter than any burn window) throw at startup
+before the store opens. SLI history is retained only in memory for
+`retentionMs`; alert dedupe/cooldown state and suppression/maintenance
+windows persist in indexer state so restart does not storm alerts.

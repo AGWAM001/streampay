@@ -96,6 +96,15 @@ export class OutboxStore {
   }
 
   /**
+   * Append one journal event (and its delivery intents) in its own
+   * transaction. Used by internal publishers such as the SLO alert sink
+   * (issue #828) that are not part of an ingestion batch.
+   */
+  enqueueEvent(event: NewOutboxEvent): void {
+    this.db.transaction(() => this.enqueueWithinTransaction(event))();
+  }
+
+  /**
    * MUST be called inside the caller's ingestion transaction: writes the
    * event journal row and one delivery intent per active consumer atomically.
    */

@@ -345,7 +345,7 @@ pub fn leaf_hash(env: &Env, record: &MigrationRecord) -> BytesN<32> {
     sha256(env, &data)
 }
 
-pub(crate) fn node_hash(env: &Env, left: &BytesN<32>, right: &BytesN<32>) -> BytesN<32> {
+pub fn node_hash(env: &Env, left: &BytesN<32>, right: &BytesN<32>) -> BytesN<32> {
     let mut data = Bytes::new(env);
     data.push_back(0x01);
     data.append(&Bytes::from_array(env, &left.to_array()));

@@ -12,7 +12,8 @@ use soroban_sdk::{contractclient, Address, BytesN, Env, Symbol, Vec};
 
 use crate::{
     Advance, BatchEntry, ConditionPredicate, Dispute, FeeScan, HookEventClass, HookFailurePolicy,
-    MigrationStatus, PageBounds, PendingOwnership, PendingRateChange, PendingSenderTransfer,
+    ConditionStatus, LineageChild, LineageInput, MigrationStatus, OwnershipRole, PageBounds, PendingOwnership,
+    PendingRateChange, PendingSenderTransfer, RateChangeResult,
     PendingUpgrade, RateSegment, ReceivablesConfig, ReputationView, ScheduledIntent, SenderHistory,
     Stream, StreamCondition, StreamError, StreamHook, StreamInput, StreamLineage, StreamPolicy,
     StreamTemplate, TemplateLineage, TreasuryStatus, WithdrawAllResult, WithdrawEntry,
@@ -298,6 +299,138 @@ pub trait StreamingPaymentsApi {
         admin: Address,
         intent_id: u64,
     ) -> Result<ScheduledIntent, StreamError>;
+    fn admin_withdraw_one(
+        env: Env,
+        admin: Address,
+        stream_id: u64,
+        recipient: Address,
+    ) -> Result<i128, StreamError>;
+    #[allow(clippy::too_many_arguments)]
+    fn admin_persist_stream(
+        env: Env,
+        admin: Address,
+        sender: Address,
+        recipient: Address,
+        token: Address,
+        deposit: i128,
+        start_time: u64,
+        end_time: u64,
+        cancelable: bool,
+        keeper: Address,
+        fee_paid: i128,
+    ) -> Result<u64, StreamError>;
+    fn admin_policy_apply_asset(
+        env: Env,
+        admin: Address,
+        asset: Address,
+        allowed: bool,
+    ) -> Result<(), StreamError>;
+    fn admin_dispute_raise(
+        env: Env,
+        admin: Address,
+        stream_id: u64,
+        bond: i128,
+        dispute: Dispute,
+    ) -> Result<(), StreamError>;
+    fn admin_dispute_resolve(
+        env: Env,
+        admin: Address,
+        caller: Address,
+        stream_id: u64,
+        accept: bool,
+    ) -> Result<Dispute, StreamError>;
+    fn admin_dispute_expire(
+        env: Env,
+        admin: Address,
+        stream_id: u64,
+        sender_share: i128,
+        recipient_share: i128,
+    ) -> Result<Dispute, StreamError>;
+    fn admin_apply_ownership_transfer(
+        env: Env,
+        admin: Address,
+        stream_id: u64,
+        role: OwnershipRole,
+        new_owner: Address,
+    ) -> Result<(), StreamError>;
+    fn admin_apply_sender_transfer(
+        env: Env,
+        admin: Address,
+        stream_id: u64,
+        pending: PendingSenderTransfer,
+    ) -> Result<(), StreamError>;
+    fn admin_set_transfer_pending(
+        env: Env,
+        admin: Address,
+        stream_id: u64,
+        pending: bool,
+    ) -> Result<(), StreamError>;
+    fn admin_submit_oracle_time(
+        env: Env,
+        admin: Address,
+        publisher: Address,
+        timestamp: u64,
+    ) -> Result<(), StreamError>;
+    fn admin_apply_rate_change(
+        env: Env,
+        admin: Address,
+        caller: Address,
+        stream_id: u64,
+        pending: PendingRateChange,
+    ) -> Result<RateChangeResult, StreamError>;
+    fn admin_refund_intent(
+        env: Env,
+        admin: Address,
+        token: Address,
+        recipient: Address,
+        amount: i128,
+    ) -> Result<(), StreamError>;
+    fn admin_sponsored_withdraw(
+        env: Env,
+        admin: Address,
+        stream_id: u64,
+        token: Address,
+        recipient: Address,
+        amount: i128,
+    ) -> Result<(), StreamError>;
+    #[allow(clippy::too_many_arguments)]
+    fn admin_register_condition(
+        env: Env,
+        admin: Address,
+        stream_id: u64,
+        predicate: ConditionPredicate,
+        publishers: Vec<Address>,
+        threshold: u32,
+        timeout: u64,
+    ) -> Result<u64, StreamError>;
+    fn admin_record_attestation(
+        env: Env,
+        admin: Address,
+        stream_id: u64,
+        publisher: Address,
+        attestation: ConditionPredicate,
+        new_status: ConditionStatus,
+    ) -> Result<(), StreamError>;
+    fn admin_expire_condition(
+        env: Env,
+        admin: Address,
+        stream_id: u64,
+    ) -> Result<(), StreamError>;
+    fn lineage_input(env: Env, stream_id: u64) -> Result<LineageInput, StreamError>;
+    fn admin_apply_lineage_split(
+        env: Env,
+        admin: Address,
+        parent_id: u64,
+        first: LineageChild,
+        second: LineageChild,
+    ) -> Result<Vec<u64>, StreamError>;
+    fn admin_apply_lineage_merge(
+        env: Env,
+        admin: Address,
+        first_id: u64,
+        second_id: u64,
+        merged: LineageChild,
+    ) -> Result<u64, StreamError>;
     // ---- Baseline-only entrypoints (issue #441 split) ----
     // These entrypoints were moved to the stream-admin contract and no longer
     // exist on the split core. They are kept in this test client ONLY so the
