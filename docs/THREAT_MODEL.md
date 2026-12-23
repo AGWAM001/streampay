@@ -160,15 +160,16 @@ The contract must never trigger an unhandled Soroban host panic on valid or inva
 
 ## 4. Roles and Privileges
 
-StreamPay enforces a **strictly trust-minimized, ownerless architecture**. There is intentionally **no admin key**, **no contract owner**, and **no upgrade mechanism** on-chain.
+StreamPay's core contract holds the escrow and stream state; governance and feature surfaces live in a separate `stream-admin` contract wired into core exactly once (see Row 11 for that trust boundary, which supersedes the pre-split ownerless description this section originally carried).
 
 | Role | Key / Identity | Authorization Mechanism | Permitted Entrypoints & Capabilities |
 |---|---|---|---|
 | **Sender** | Stellar Account (Ed25519) | `sender.require_auth()` | - `create_stream`: Locks initial deposit from sender account.<br>- `cancel_stream`: Terminates active stream; claims pro-rata refund.<br>- `top_up`: Adds deposit tokens to active stream.<br>- Read `sender_streams`. |
 | **Recipient** | Stellar Account (Ed25519) | `recipient.require_auth()` | - `withdraw`: Withdraws accrued tokens up to `available`.<br>- `withdraw_max`: Atomically claims 100% of accrued tokens.<br>- `cancel_stream`: Terminates stream iff `cancelable == true`.<br>- Read `recipient_streams`. |
 | **Unauthenticated User / Third Party** | Any Stellar Account | None | - Read-only queries: `get_stream`, `available`, `recipient_streams`, `sender_streams`.<br>- Cannot cancel, withdraw, or top up streams without authorized signatures. |
-| **Contract Admin / Multisig** | **NONE** | **N/A** | **Does not exist.** The contract has no administrative backdoors, pause switches, fee parameters, or blacklists. |
-| **Upgrade Authority** | **NONE** | **N/A** | **Does not exist.** The Wasm bytecode cannot be updated in place. Fixes require deploying a new contract ID. |
+| **Contract Admin** | The one `stream-admin` contract wired by `set_admin_contract` | Wired-address equality plus invoker auth (`require_wired_admin`) on every privileged setter | Applies governance actions (`admin_apply`), ownership/sender transfers, rate changes and lineage split/merge through the core setters, each re-validated in core (Row 11). No other caller — including the governor directly — can use these setters. |
+| **Governor / Governance Signers** | Governor account; two distinct signer keys after bootstrap | `require_auth` plus the governance timelock (veto window, two signatures) | Wires the admin contract once, drives direct admin entrypoints before bootstrap, and proposes/signs/vetoes/executes governance actions after it. Freezing and upgrade cancellation stay immediate by design. |
+| **Upgrade Authority** | Governor before bootstrap; governance proposal after it | Proposal plus minimum delay before execution | Queues a core Wasm upgrade (`propose_upgrade`), executes it only after the delay (`execute_upgrade`), or cancels it while pending. The wired admin address persists across the in-place upgrade. |
 | **Deployer / CI Key** | `MAINNET_DEPLOYER_SECRET` / `deployer` | Stellar CLI transaction signer | - Performs initial `stellar contract deploy`.<br>- **Zero** privileges post-deployment. Cannot modify contract storage or state. |
 | **TTL Sentinel Operator** | `TTL_SENTINEL_EXTENDER_SECRET` | Stellar transaction signer | - Submits protocol-level `ExtendFootprintTTL` transactions to prevent state archival.<br>- Cannot access contract storage, modify balances, or divert funds. |
 | **Token Issuer** | External Asset Issuer | Token contract rules (SAC) | - Governed by external token contracts.<br>- In SAC tokens, may possess `freeze` or `clawback` authority over user trustlines. |
@@ -239,7 +240,7 @@ contracts/stream-nft/
 
 ## 6. The Adversary × Component Matrix
 
-The threat model evaluates **10 Adversaries** across **4 Components** (40 distinct threat vectors).
+The threat model evaluates **11 Adversaries** across **4 Components** (44 distinct threat vectors).
 
 ### 6.1 Matrix Summary Table
 
@@ -255,6 +256,7 @@ The threat model evaluates **10 Adversaries** across **4 Components** (40 distin
 | **8. Passkey Compromiser / Phisher** | **MITIGATED** | **PARTIALLY MITIGATED** | **N/A (Reason: Isolation)** | **N/A (Reason: Isolation)** |
 | **9. NFT Manipulator** | **MITIGATED** | **PARTIALLY MITIGATED** | **PARTIALLY MITIGATED** | **N/A (Reason: Isolation)** |
 | **10. Sponsor Allowance Drainer / Griefing Relayer** | **MITIGATED** | **PARTIALLY MITIGATED** | **ACCEPTED RISK** | **N/A (Reason: Isolation)** |
+| **11. Rogue / Buggy Admin Contract** | **PARTIALLY MITIGATED** | **N/A (Reason: Isolation)** | **ACCEPTED RISK** | **MITIGATED** |
 
 ---
 
@@ -774,6 +776,54 @@ An adversary attempting to exhaust a sponsor's gas/allowance budget, relay unaut
   - **Residual Risks**: None.
   - **Evidence Citations**: `contracts/streaming-payments/src/sponsor.rs:360, 402, 427`.
 
+#### Row 11: Rogue / Buggy Admin Contract (issue #837)
+An adversary that is, impersonates, or corrupts the `stream-admin` contract wired into the core contract (`streaming-payments`) by the one-time `set_admin_contract` call, or a merely buggy admin forwarding stale, replayed, misdirected or non-conserving payloads to the core's privileged setters. This row supersedes the pre-split "no admin" description in §4: the deployed architecture has exactly one wired admin contract, and its authority is the boundary audited here. Scope is the `admin_apply*` setters (`admin_apply`, `admin_apply_ownership_transfer`, `admin_apply_sender_transfer`, `admin_apply_rate_change`, `admin_apply_lineage_split`, `admin_apply_lineage_merge`) plus `set_admin_contract`; every other `admin_*` setter shares the same caller gate.
+
+- **Adversary Capability**: Calling privileged setters directly as an unwired or wrongly paired admin contract, a rogue contract, an EOA (including the governor and an EOA naming the wired admin's address), the core contract itself, or a token contract; attempting to re-wire the admin; forwarding payloads that are replayed, expired, addressed to the wrong stream or party, terminal-stream mutations, zero/max boundary values, or lineage plans that do not conserve value; executing the same governance action through both the direct and timelock paths.
+- **Affected Asset**: Asset A-1 (escrowed stream funds), Asset A-2 (stream state integrity), Asset A-5 (contract bytecode, via the upgrade path).
+
+- **Cell 11.1: Rogue / Buggy Admin × Contract**
+  - **Consequence**: Unauthorized fund movement or state mutation if any non-wired caller passes a privileged setter, or if a forwarded payload can move value the admin-side validation never approved. (Severity: **Critical**).
+  - **Existing Mitigations**:
+    1. **One caller gate, checked first.** Every privileged setter funnels through `require_wired_admin` in the core contract: the `admin` argument must equal the address wired once by `set_admin_contract` (an unwired instance refuses everyone), and that address must authorize the call — for a contract address this is invoker auth, so naming the wired admin in a direct call does not pass. The gate runs before payload and freeze checks, so every non-wired caller (unwired admin, admin paired to another core, rogue contract, EOA, governor, core itself, token contract) receives the same `NotAuthorized` (12) refusal on every `admin_apply*` entrypoint, with no state or balance change.
+    2. **Wiring is governor-only, paired, and one-time.** `set_admin_contract` refuses non-governors (`NotGovernor`, 15), candidates that do not answer the pairing views for this core and governor (`NotAuthorized`, 12), and any re-wiring once set (`GovernanceAlreadyInitialized`, 65). The pairing check verifies the views, not the code: wiring is therefore a trust decision, and operators must verify the admin contract's code hash out of band before wiring. A correctly paired contract the governor wires holds the wired authority by design.
+    3. **Core re-validates forwarded payloads (defense in depth).** Ownership and sender transfers refuse terminal streams (`StreamNotActive`, 5), unknown streams (`StreamNotFound`, 1), transfers onto the current holder or onto the other party where the proposal rules forbid it (`InvalidTransferTarget`, 62), stale or replayed sender proposals (`NotAuthorized`, 12) and expired ones (`SenderTransferExpired`, 89); a stale ownership proposal whose proposer no longer holds the role is refused at acceptance. Rate changes refuse payloads naming another stream or counterparty (`NotAuthorized`, 12), expired proposals (`RateProposalExpired`, 84), non-positive rates (`ZeroAmount`, 9), overflow rates (`MathOverflow`), terminal streams and elapsed windows (`InvalidTimeRange`, 7); proposing a rate change requires the proposer's own authorization. Lineage split/merge refuse frozen, terminal, unknown, encumbered (`StreamEncumbered`, 133) and window-elapsed (`LineageWindowElapsed`, 136) parents, same-stream merges (`MergeSameStream`, 137), incompatible parents (`MergeIncompatibleStreams`, 138) and children ending before the parent window (`InvalidLineageEndTime`, 135); the planned children must conserve the parents' combined deposit, withdrawn and accrued-at-boundary exactly, keep the parents' parties, token, cancelability and clock, and carry only planner-shaped schedules accruing exactly their deposit by their end — inflated, deflated, redirected or accelerated plans refuse as conservation violations (`MathOverflow`).
+    4. **`admin_apply` actions stay inside their own bounds.** Fee changes are capped (`FeeRateTooHigh`, 14), treasury withdrawals are limited to collectible fees (`ZeroAmount`, 9 / `InsufficientTreasuryBalance`, 17), oracle thresholds must fit the publisher set (`InvalidOracleThreshold`, 56), storage migration requires the freeze (`ContractNotFrozen`, 37), upgrade proposals enforce the delay floor and overflow-checked unlock time (`UpgradeDelayTooShort`, 40 / `MathOverflow`), early execution refuses (`TimelockNotExpired`, 39), cancel/execute replays refuse (`NoPendingUpgrade`, 38), governor acceptance binds the nominee exactly once (`NoPendingGovernor`, 16 / `NotGovernor`, 15), and migration begin replays and non-fresh import targets refuse (`MigrationSessionActive`, 142 / `MigrationTargetNotFresh`).
+    5. **Direct and timelock paths cannot double-execute.** Before governance bootstrap, proposals do not exist (`GovernanceNotInitialized`, 64); after bootstrap the direct governor path closes (`GovernanceTimelockRequired`, 79) and an executed proposal cannot execute again (`GovernanceAlreadyExecuted`, 76). Risk-reducing actions that stay immediate by design (freeze, upgrade cancellation) are idempotent or single-shot as above.
+    6. **Wiring persists.** The wired address lives in core instance storage, so it survives freeze cycles, governor rotation and queued/cancelled upgrades, and re-wiring stays refused throughout; the in-place Wasm upgrade path that preserves it is rehearsed with the built artifacts in `upgrade_rehearsal_test`.
+  - **Status**: `PARTIALLY MITIGATED`
+  - **Residual Risks**:
+    - **The wired admin remains trusted as a whole.** The mitigations above bound what a buggy admin can forward through the `admin_apply*` setters and prove no non-wired caller can act at all, but a deliberately rogue wired admin still holds the governance authority it was wired with (fee, freeze, treasury-fee withdrawal, upgrade proposal subject to its delay, and the admin-side surfaces whose validation lives in the admin contract). Core re-validation is defense in depth, not a substitute for wiring only audited admin code and governing it with the timelock.
+    - **Wiring cannot be rotated.** Because `set_admin_contract` is one-time, replacing a compromised admin requires the upgrade or migration path, not a re-wire; this is asserted as a finding in the incident drill (`incident_drill_test`).
+  - **Evidence Citations** (all in `contracts/stream-admin/src/admin_trust_boundary_test.rs` unless noted):
+    - `non_wired_callers_are_refused_on_every_admin_apply_entrypoint`
+    - `naming_the_wired_admin_without_being_it_is_refused`
+    - `unwired_core_refuses_everything_and_wiring_is_one_time_governor_only`
+    - `wiring_a_rogue_contract_is_a_governor_trust_decision`
+    - `wired_admin_apply_payload_boundaries`, `migration_export_replay_refuses_and_freezes`
+    - `direct_and_timelock_paths_cannot_double_execute`
+    - `ownership_transfer_payload_abuse_is_refused_by_core`, `stale_ownership_proposal_cannot_overwrite_the_successor`, `ownership_and_sender_proposals_expire_and_bind_their_acceptor`, `sender_transfer_payload_abuse_is_refused_by_core`
+    - `rate_change_payload_abuse_is_refused_by_core`, `rate_proposal_requires_the_proposers_authorization`
+    - `lineage_split_payload_abuse_is_refused_by_core`, `lineage_split_refuses_cancelled_unknown_elapsed_and_encumbered`, `lineage_merge_payload_abuse_is_refused_by_core`
+    - `wiring_survives_upgrade_proposal_freeze_and_governor_rotation`; in-place upgrade: `contracts/stream-admin/src/upgrade_rehearsal_test.rs`
+
+- **Cell 11.2: Rogue / Buggy Admin × Frontend**
+  - **Consequence**: None directly; the frontend holds no admin authority and cannot call privileged setters. (Severity: **N/A**).
+  - **Status**: `N/A (Reason: Isolation)`
+  - **Residual Risks**: None beyond Row 5 (RPC liar) display risks.
+
+- **Cell 11.3: Rogue / Buggy Admin × Indexer**
+  - **Consequence**: Governance and lineage events from a buggy admin could mislead off-chain accounting if consumed without checking stream state. (Severity: **Low**).
+  - **Existing Mitigations**: Stream records remain the source of truth; refused payloads emit no events and move no funds, so event-derived accounting cannot diverge from escrow through a refused call.
+  - **Status**: `ACCEPTED RISK`
+  - **Residual Risks**: Indexers should reconcile against `get_stream` and treasury views rather than events alone (see Row 6).
+
+- **Cell 11.4: Rogue / Buggy Admin × Ops Keys**
+  - **Consequence**: Ops keys attempting to wire, re-wire or drive the admin contract. (Severity: **High** if possible).
+  - **Existing Mitigations**: Wiring and direct admin entrypoints require the governor's authorization; after bootstrap, governance actions additionally require two distinct signer keys and the veto window. Ops keys hold none of these.
+  - **Status**: `MITIGATED`
+  - **Residual Risks**: Governor/signer key custody is Row 3 (stolen keys).
+
 ---
 
 ## 7. Existing Test Coverage Map (Mitigation → Test)
@@ -856,6 +906,11 @@ This section maps core security mitigations directly to their proving automated 
 | Gas sponsorship invalid signatures trap without state change | `contracts/streaming-payments/src/sponsor.rs:546-547` | `invalid_signature_traps_without_burning_the_nonce` | `contracts/streaming-payments/src/sponsor_test.rs:308` |
 | Gas sponsorship paused sponsor blocks all relay claims | `contracts/streaming-payments/src/sponsor.rs:486-488` | `paused_sponsor_blocks_relay_until_resumed` | `contracts/streaming-payments/src/sponsor_test.rs:360` |
 | Gas sponsorship rejects claims sponsoring non-recipients | `contracts/streaming-payments/src/sponsor.rs:494-496` | `sponsoring_someone_who_is_not_the_recipient_is_rejected` | `contracts/streaming-payments/src/sponsor_test.rs:389` |
+| Non-wired callers refused on every `admin_apply*` setter (`NotAuthorized`) | `contracts/streaming-payments/src/lib.rs` (`require_wired_admin`) | `non_wired_callers_are_refused_on_every_admin_apply_entrypoint`, `naming_the_wired_admin_without_being_it_is_refused` | `contracts/stream-admin/src/admin_trust_boundary_test.rs` |
+| Admin wiring is governor-only, paired and one-time | `contracts/streaming-payments/src/lib.rs` (`set_admin_contract`) | `unwired_core_refuses_everything_and_wiring_is_one_time_governor_only`, `wiring_a_rogue_contract_is_a_governor_trust_decision` | `contracts/stream-admin/src/admin_trust_boundary_test.rs` |
+| Forwarded ownership/sender/rate payloads re-validated in core | `contracts/streaming-payments/src/lib.rs` (`admin_apply_ownership_transfer`, `admin_apply_sender_transfer`, `admin_apply_rate_change`) | `ownership_transfer_payload_abuse_is_refused_by_core`, `sender_transfer_payload_abuse_is_refused_by_core`, `rate_change_payload_abuse_is_refused_by_core` | `contracts/stream-admin/src/admin_trust_boundary_test.rs` |
+| Lineage split/merge plans must conserve value exactly | `contracts/streaming-payments/src/lib.rs` (`check_lineage_conservation`) | `lineage_split_payload_abuse_is_refused_by_core`, `lineage_merge_payload_abuse_is_refused_by_core` | `contracts/stream-admin/src/admin_trust_boundary_test.rs` |
+| Direct and timelock governance paths cannot double-execute | `contracts/stream-admin/src/lib.rs`, `contracts/stream-admin/src/governance.rs` | `direct_and_timelock_paths_cannot_double_execute` | `contracts/stream-admin/src/admin_trust_boundary_test.rs` |
 
 ---
 
@@ -1117,6 +1172,8 @@ attack surface against the components in §2.
 ---
 
 ## 13. Changelog
+
+- **Issue #837 (admin trust-boundary audit)**: Added Row 11 (rogue / buggy admin contract) with the caller matrix for every core `admin_apply*` setter and `set_admin_contract`, core re-validation of forwarded ownership/sender/rate/lineage payloads, direct-vs-timelock double-execution refusal, and wiring persistence, each mapped to proving tests in `contracts/stream-admin/src/admin_trust_boundary_test.rs`; refreshed §4 roles for the core/admin split.
 
 - **2026-11-19 (v1.1.0-draft)**: Extended threat model and adversary × component matrix to cover passkey-signer (Row 8: WebAuthn credential theft, assertion replay, and challenge phishing), stream-nft (Row 9: NFT ownership confusion, operator allowance abuse, and metadata spoofing), and gas sponsorship (Row 10: sponsor allowance draining, budget exhaustion, and relayer griefing). Expanded protected assets table (A-8 to A-10), added residual risks register entries (R-7 to R-9), drafted gap issues (GAP-8 and GAP-9), refreshed automated test coverage map with 24 new proving test citations across contracts, and aligned audit scope cross-links for issue #538.
 - **2026-10-16**: Added §12 (gas sponsorship adversary matrix, invariants 8-11 and residual risks) for issue #57.

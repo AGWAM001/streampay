@@ -313,6 +313,19 @@ fixed-point residue, per-span floor rounding, and bucket-boundary quantization.
 Requests are limited to 10,000 points and reject timestamps whose horizon exceeds
 JavaScript's safe integer range.
 
+## Freshness contract (#828)
+
+Analytics reads carry the shared freshness contract: `X-Streampay-As-Of-Ledger`,
+`X-Streampay-Lag-Seconds`, `X-Streampay-Stale` and
+`X-Streampay-Freshness-Surface: analytics` headers, plus a `freshness` field
+on `/api/analytics/views` and gated-read envelopes (`{surface, as_of_ledger,
+lag_seconds, threshold_seconds, stale}`) alongside the existing `staleness`
+detail. Lag is 0 when every view has folded the journal tip — a quiet chain
+is fresh, however old the last event is. Analytics staleness is also one of
+the three lag SLO surfaces sampled for burn-rate alerting; see
+[docs/INDEXER_OPERATIONS.md](./INDEXER_OPERATIONS.md#12-lag-slos-burn-rate-alerts-and-freshness-issue-828)
+and `GET /api/slo/status`.
+
 ## Metrics and alerts
 
 `GET /metrics` includes `streampay_analytics_*` series. The primary consistency

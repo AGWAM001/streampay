@@ -694,3 +694,58 @@ GROUP BY 1, 2
 ORDER BY 1 DESC, 2;
 ```
 
+
+---
+
+## 12. Lag SLOs, burn-rate alerts and freshness (issue #828)
+
+Three surfaces carry a lag SLI, sampled every `SLO_SAMPLE_INTERVAL_MS`
+(default 15s) into `slo_samples` and retained `SLO_RETENTION_DAYS`
+(default 35, covering the 30-day SLO window):
+
+| Surface | Lag definition | Good-sample threshold |
+|---|---|---|
+| `ingestion` | Seconds the indexed-through ledger trails the RPC tip (ledger delta × `SLO_LEDGER_SECONDS`, default 5). When no RPC endpoint answers, wall-clock age of the newest journalled ledger close, classified `rpc_outage`. | `SLO_INGESTION_LAG_SECONDS` (30) |
+| `analytics` | Worst materialized-view staleness while unfolded journal rows wait; 0 when every view has folded the journal tip (a quiet chain is fresh). | `SLO_ANALYTICS_STALENESS_SECONDS` (30) |
+| `webhook` | Age of the oldest undelivered outbox intent or pending webhook delivery, whichever is older. | `SLO_WEBHOOK_DELAY_SECONDS` (60) |
+
+A sample is good when lag ≤ threshold. Samples during a maintenance window
+(`SLO_MAINTENANCE_UNTIL` / `SLO_MAINTENANCE_WINDOWS`), the post-restart grace
+period (`SLO_RESTART_GRACE_MS`, default 5m), an active backfill, or clock
+skew beyond `SLO_CLOCK_SKEW_TOLERANCE_SECONDS` are recorded but excluded
+from burn/budget math and never page — planned or unmeasurable time must
+not burn the budget. Negative lag is clamped to 0 and reported as skew.
+
+**Burn-rate alerting** is multi-window (target `SLO_TARGET`, default 99.9%
+over `SLO_WINDOW_DAYS`, default 30): a tier fires only when *both* its long
+and short windows burn at or above its rate — page 14.4× over 1h+5m, page
+6× over 6h+30m, ticket 1× over 3d+6h (all configurable via `SLO_PAGE_*` /
+`SLO_TICKET_*`). An incident notifies once on firing, re-notifies at most
+once per `SLO_ALERT_COOLDOWN_MS` (default 1h), and notifies once on
+resolution (short-window burn below half the tier rate). Delivery rides the
+webhook queue as `indexer.slo_alert` (subscribe an endpoint to that event
+name; deduped per incident transition), so retries and dead-lettering are
+inherited. The payload names the `cause` (`rpc_outage` vs `indexer_fault`
+vs `analytics_refresh` vs `webhook_delivery`), burn rates, budget remaining,
+as-of ledger, and the alert queue's own depth/dead letters. Invalid SLO
+configuration fails the boot. `SLO_ENABLED=0` disables sampling/alerting
+(status and freshness still serve).
+
+**Freshness contract.** Every `GET` read response carries headers
+`X-Streampay-As-Of-Ledger`, `X-Streampay-Lag-Seconds`, `X-Streampay-Stale`
+(`true`/`false`) and `X-Streampay-Freshness-Surface` for its surface
+(`analytics` under `/api/analytics/`, `webhook` under `/api/outbox/` and
+`/api/webhooks/`, `ingestion` elsewhere). Object responses (`/health`,
+`/api/ingest/stats`, analytics views and gated reads) carry the same values
+as a `freshness` field. Clients should treat `stale: true` as "answer is
+behind chain truth by `lag_seconds`", not as an error.
+
+**Status.** `GET /api/slo/status` (operator scope when API keys are
+enforced) returns per-surface lag/stale/as-of/cause, tier burn rates with
+sample counts, error-budget remaining over the SLO window, active
+suppression, SLI definitions, and `alert_delivery` queue health.
+`/metrics` exposes `streampay_slo_lag_seconds`, `streampay_slo_stale`,
+`streampay_slo_burn_rate{surface,tier,window}`,
+`streampay_slo_budget_remaining_ratio`, `streampay_slo_alert_firing`, and
+`streampay_slo_alert_delivery_{lag_seconds,dead}`. Response procedure:
+[docs/RUNBOOK.md](./RUNBOOK.md#indexer-lag-slo-burn-rate-alerts-828).

@@ -66,7 +66,7 @@
 //! - A dispute freezes cancel/top-up only: accrual keeps running and the
 //!   recipient can always withdraw accrued funds, dispute or not.
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testutils"))]
 extern crate std;
 
 #[cfg(test)]
@@ -88,6 +88,8 @@ mod dust;
 #[cfg(test)]
 mod dust_test;
 #[cfg(test)]
+mod error_surface_test;
+#[cfg(test)]
 mod event_registry;
 mod events;
 // Governance tests moved to the  crate (issue #441);
@@ -96,6 +98,9 @@ pub mod hooks;
 #[cfg(test)]
 mod hostile_token_fuzz_test;
 mod lineage;
+#[cfg(any(test, feature = "testutils"))]
+pub mod migration;
+#[cfg(not(any(test, feature = "testutils")))]
 mod migration;
 mod nft_link;
 pub mod oracle;
@@ -108,6 +113,9 @@ pub mod reputation;
 mod reputation_test;
 #[cfg(test)]
 mod storage_golden;
+#[cfg(any(test, feature = "testutils"))]
+pub mod stream;
+#[cfg(not(any(test, feature = "testutils")))]
 mod stream;
 pub mod surface;
 pub mod swaps;
@@ -117,6 +125,9 @@ mod swaps_test;
 mod test;
 #[cfg(any(test, feature = "testutils"))]
 pub mod test_client;
+#[cfg(any(test, feature = "testutils"))]
+pub mod treasury;
+#[cfg(not(any(test, feature = "testutils")))]
 mod treasury;
 pub mod verification;
 
@@ -1288,12 +1299,7 @@ impl StreamingPayments {
         stream_id: u64,
         recipient: Address,
     ) -> Result<i128, StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
         let mut s = Self::authorize_batch_withdrawal(&env, stream_id, &recipient)?;
         Self::settle_accrued(&env, stream_id, &mut s)
     }
@@ -2762,6 +2768,27 @@ impl StreamingPayments {
     // `admin_apply`, so a timelocked proposal and a direct call cannot
     // drift apart.
 
+    /// The admin trust boundary (issue #837): every privileged setter
+    /// (`admin_apply*` and the other `admin_*` entrypoints) funnels
+    /// through this one gate, checked before any payload validation or
+    /// freeze check so a non-wired caller always gets the same refusal.
+    /// Two conditions, both required: `admin` is exactly the address
+    /// wired once by `set_admin_contract` (an unwired instance refuses
+    /// everyone), and that address authorizes this call — for a contract
+    /// address `require_auth` is invoker auth, so merely *naming* the
+    /// wired admin in a direct call from an EOA or another contract does
+    /// not pass; only the wired contract itself, invoking this call, can
+    /// satisfy it. Payload validation in each setter is defense in depth
+    /// against a buggy wired admin; it does not make an untrusted admin
+    /// safe to wire (see `docs/THREAT_MODEL.md`, Row 11).
+    fn require_wired_admin(env: &Env, admin: &Address) -> Result<(), StreamError> {
+        if stream::admin_contract(env).as_ref() != Some(admin) {
+            return Err(surface::reject(Branch::AdminApplyNotAdmin));
+        }
+        admin.require_auth();
+        Ok(())
+    }
+
     #[cfg_attr(
         not(target_family = "wasm"),
         doc = " Applies one admin action on behalf of the admin contract."
@@ -2787,12 +2814,7 @@ impl StreamingPayments {
         // The admin contract is the only caller allowed to apply actions:
         // it authenticates itself through the default `__check_auth`, which
         // requires the caller to be the invoker of the call it initiated.
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
         match &action {
             AdminAction::SetFeeBps(new_fee_bps) => Self::apply_set_fee_bps(&env, *new_fee_bps),
             AdminAction::SetStreamPolicy(token, new_policy) => {
@@ -2919,12 +2941,7 @@ impl StreamingPayments {
         keeper: Address,
         fee_paid: i128,
     ) -> Result<u64, StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
         let stream_id = Self::persist_new_stream(
             &env,
             sender,
@@ -2967,12 +2984,7 @@ impl StreamingPayments {
         asset: Address,
         allowed: bool,
     ) -> Result<(), StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
         policy::set_asset_allowed(&env, &asset, allowed);
         Ok(())
     }
@@ -3017,12 +3029,7 @@ impl StreamingPayments {
         bond: i128,
         dispute: Dispute,
     ) -> Result<(), StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
         let s = stream::get_stream(&env, stream_id)?;
         // Interaction: pull the bond from the recipient (a prior approval is
         // required, like `create_stream`'s deposit pull).
@@ -3065,12 +3072,7 @@ impl StreamingPayments {
         stream_id: u64,
         accept: bool,
     ) -> Result<Dispute, StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
         let mut s = stream::get_stream(&env, stream_id)?;
         let d = dispute::get_dispute(&env, stream_id)?;
         if caller != s.sender {
@@ -3149,12 +3151,7 @@ impl StreamingPayments {
         sender_share: i128,
         recipient_share: i128,
     ) -> Result<Dispute, StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
         let s = stream::get_stream(&env, stream_id)?;
         let d = dispute::get_dispute(&env, stream_id)?;
         // Effects: close the dispute; the stream entry was never touched.
@@ -3201,14 +3198,22 @@ impl StreamingPayments {
         role: OwnershipRole,
         new_owner: Address,
     ) -> Result<(), StreamError> {
+        Self::require_wired_admin(&env, &admin)?;
         Self::require_not_frozen(&env)?;
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
         let mut s = stream::get_stream(&env, stream_id)?;
+        // Defense in depth (#837): re-check the payload invariants the
+        // admin contract validated, so a buggy admin cannot move a role
+        // on a terminal stream or replay a transfer onto its new holder.
+        if s.status != StreamStatus::Active {
+            return Err(surface::reject(Branch::StreamNotActive));
+        }
+        let current_owner = match role {
+            OwnershipRole::Sender => &s.sender,
+            OwnershipRole::Recipient => &s.recipient,
+        };
+        if new_owner == *current_owner {
+            return Err(surface::reject(Branch::ProposeInvalidTarget));
+        }
         let previous_owner = match role {
             OwnershipRole::Sender => {
                 let prev = s.sender.clone();
@@ -3253,14 +3258,26 @@ impl StreamingPayments {
         stream_id: u64,
         pending: PendingSenderTransfer,
     ) -> Result<(), StreamError> {
+        Self::require_wired_admin(&env, &admin)?;
         Self::require_not_frozen(&env)?;
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
         let s = stream::get_stream(&env, stream_id)?;
+        // Defense in depth (#837): the proposal must name this stream,
+        // its current sender, a distinct new sender who is not the
+        // recipient, and must not have expired — a stale or replayed
+        // proposal (sender already moved) refuses here even if the
+        // admin contract forwards it.
+        if s.status != StreamStatus::Active {
+            return Err(surface::reject(Branch::StreamNotActive));
+        }
+        if pending.stream_id != stream_id || pending.sender_from != s.sender {
+            return Err(surface::reject(Branch::ProposeNotAuthorized));
+        }
+        if pending.new_sender == s.sender || pending.new_sender == s.recipient {
+            return Err(surface::reject(Branch::ProposeInvalidTarget));
+        }
+        if env.ledger().timestamp() >= pending.expires_at {
+            return Err(surface::reject(Branch::SenderTransferExpired));
+        }
         stream::apply_sender_transfer(&env, &s, &pending)?;
         Ok(())
     }
@@ -3284,12 +3301,7 @@ impl StreamingPayments {
         stream_id: u64,
         pending: bool,
     ) -> Result<(), StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
         stream::set_transfer_pending(&env, stream_id, pending);
         Ok(())
     }
@@ -3316,12 +3328,7 @@ impl StreamingPayments {
         publisher: Address,
         timestamp: u64,
     ) -> Result<(), StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
         Self::require_not_frozen(&env)?;
         oracle::submit_oracle_time(&env, publisher, timestamp)
     }
@@ -3356,16 +3363,25 @@ impl StreamingPayments {
         stream_id: u64,
         pending: PendingRateChange,
     ) -> Result<RateChangeResult, StreamError> {
+        Self::require_wired_admin(&env, &admin)?;
         Self::require_not_frozen(&env)?;
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
         let mut s = stream::get_stream(&env, stream_id)?;
         if s.status != StreamStatus::Active {
             return Err(surface::reject(Branch::StreamNotActive));
+        }
+        // Defense in depth (#837): the proposal must name this stream
+        // and this caller as its counterparty, must not have expired,
+        // and must carry a positive rate — the admin contract checks
+        // all of these, and core refuses a forwarded payload that
+        // disagrees instead of repricing on trust alone.
+        if pending.stream_id != stream_id || pending.counterparty != caller {
+            return Err(surface::reject(Branch::RateAcceptStaleParties));
+        }
+        if env.ledger().timestamp() >= pending.expires_at {
+            return Err(surface::reject(Branch::RateProposalExpired));
+        }
+        if pending.amount_per_second <= 0 {
+            return Err(surface::reject(Branch::RateProposalAmountNonPositive));
         }
         // The recorded pair must still be exactly the stream's parties, in
         // the same roles. A transfer of either role invalidates the offer
@@ -3462,11 +3478,7 @@ impl StreamingPayments {
         segments: Vec<RateSegment>,
     ) -> Result<(), StreamError> {
         Self::require_not_frozen(&env)?;
-        let wired = stream::admin_contract(&env).ok_or(StreamError::NotAuthorized)?;
-        if admin != wired {
-            return Err(StreamError::NotAuthorized);
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
 
         let s = stream::get_stream(&env, stream_id)?;
         if s.status != StreamStatus::Active || s.withdrawn != 0 {
@@ -3518,12 +3530,7 @@ impl StreamingPayments {
         recipient: Address,
         amount: i128,
     ) -> Result<(), StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
         if amount > 0 {
             TokenClient::new(&env, &token).transfer(
                 &env.current_contract_address(),
@@ -3563,12 +3570,7 @@ impl StreamingPayments {
         admin: Address,
         intent_id: u64,
     ) -> Result<ScheduledIntent, StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
         let key = stream::DataKey::Intent(intent_id);
         let intent: ScheduledIntent = env
             .storage()
@@ -3618,12 +3620,7 @@ impl StreamingPayments {
         recipient: Address,
         amount: i128,
     ) -> Result<(), StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
         let mut s = stream::get_stream(&env, stream_id)?;
         if s.status != StreamStatus::Active || s.token != token || recipient != s.recipient {
             return Err(surface::reject(Branch::StreamNotActive));
@@ -3935,12 +3932,7 @@ impl StreamingPayments {
         threshold: u32,
         timeout: u64,
     ) -> Result<u64, StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
         // The stream must exist; caller, threshold and timeout were validated
         // by the admin contract in this same invocation.
         let _s = stream::get_stream(&env, stream_id)?;
@@ -3985,12 +3977,7 @@ impl StreamingPayments {
         attestation: ConditionPredicate,
         new_status: ConditionStatus,
     ) -> Result<(), StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
         let mut condition = oracle::get_condition(&env, stream_id)
             .ok_or_else(|| surface::reject(Branch::ConditionNotFound))?;
         oracle::put_attestation(&env, stream_id, &publisher, &attestation);
@@ -4013,12 +4000,7 @@ impl StreamingPayments {
         admin: Address,
         stream_id: u64,
     ) -> Result<(), StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
         let mut condition = oracle::get_condition(&env, stream_id)
             .ok_or_else(|| surface::reject(Branch::ConditionNotFound))?;
         condition.status = ConditionStatus::Expired;
@@ -4148,12 +4130,7 @@ impl StreamingPayments {
         selector: Symbol,
         failure_policy: HookFailurePolicy,
     ) -> Result<(), StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
         Self::require_not_frozen(&env)?;
         hooks::register_hook(
             &env,
@@ -4181,12 +4158,7 @@ impl StreamingPayments {
         stream_id: u64,
         event_class: HookEventClass,
     ) -> Result<(), StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
         Self::require_not_frozen(&env)?;
         hooks::unregister_hook(&env, caller, stream_id, event_class)
     }
@@ -4205,12 +4177,7 @@ impl StreamingPayments {
         stream_id: u64,
         event_class: HookEventClass,
     ) -> Result<Option<StreamHook>, StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
-        }
-        admin.require_auth();
+        Self::require_wired_admin(&env, &admin)?;
         Ok(hooks::get_hook(&env, stream_id, event_class))
     }
 
@@ -4359,16 +4326,31 @@ impl StreamingPayments {
         first: LineageChild,
         second: LineageChild,
     ) -> Result<Vec<u64>, StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
+        Self::require_wired_admin(&env, &admin)?;
+        Self::require_not_frozen(&env)?;
+        // Defense in depth (#837): re-derive the parent through
+        // `lineage_input` (active, unencumbered, oracle-resolved
+        // boundary) and re-check the planned children against it, so a
+        // buggy admin cannot apply a non-conserving split, redirect a
+        // child to other parties/token, or accelerate accrual.
+        let input = Self::lineage_input(env.clone(), parent_id)?;
+        let parent = input.stream.clone();
+        let boundary = input.resolved_now;
+        if boundary >= parent.end_time {
+            return Err(surface::reject(Branch::LineageWindowElapsed));
         }
-        admin.require_auth();
-        let parent = stream::get_stream(&env, parent_id)?;
-        if parent.status != StreamStatus::Active {
-            return Err(surface::reject(Branch::StreamNotActive));
+        if first.stream.end_time < parent.end_time || second.stream.end_time < parent.end_time {
+            return Err(surface::reject(Branch::SplitEndBeforeParent));
         }
+        let accrued = stream::streamed_amount_at_segments(&parent, boundary, &input.segments)?;
+        Self::check_lineage_conservation(
+            &parent,
+            boundary,
+            parent.start_time,
+            (parent.deposit, parent.withdrawn, accrued),
+            &[&first, &second],
+        )?;
+        let parent = input.stream;
         let first_id = stream::reserve_stream_ids(&env, 2)?;
         let second_id = first_id.checked_add(1).ok_or(StreamError::MathOverflow)?;
         let mut first_stream = first.stream;
@@ -4414,17 +4396,64 @@ impl StreamingPayments {
         second_id: u64,
         merged: LineageChild,
     ) -> Result<u64, StreamError> {
-        let wired = stream::admin_contract(&env)
-            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
-        if admin != wired {
-            return Err(surface::reject(Branch::AdminApplyNotAdmin));
+        Self::require_wired_admin(&env, &admin)?;
+        Self::require_not_frozen(&env)?;
+        if first_id == second_id {
+            return Err(surface::reject(Branch::MergeSameStream));
         }
-        admin.require_auth();
-        let first = stream::get_stream(&env, first_id)?;
-        let second = stream::get_stream(&env, second_id)?;
-        if first.status != StreamStatus::Active || second.status != StreamStatus::Active {
-            return Err(surface::reject(Branch::StreamNotActive));
+        // Defense in depth (#837), as in the split setter: both parents
+        // must be plain active unencumbered streams, mutually
+        // compatible, and the merged child must conserve their combined
+        // deposit / withdrawn / accrued-at-boundary exactly.
+        let first_input = Self::lineage_input(env.clone(), first_id)?;
+        let second_input = Self::lineage_input(env.clone(), second_id)?;
+        let first = first_input.stream.clone();
+        let second = second_input.stream.clone();
+        let boundary = first_input.resolved_now.max(second_input.resolved_now);
+        let end_time = first.end_time.min(second.end_time);
+        if boundary >= end_time {
+            return Err(surface::reject(Branch::LineageWindowElapsed));
         }
+        if first.sender != second.sender
+            || first.recipient != second.recipient
+            || first.token != second.token
+            || first.cancelable != second.cancelable
+            || first.uses_oracle() != second.uses_oracle()
+            || stream::refund_target(&env, &first) != stream::refund_target(&env, &second)
+        {
+            return Err(surface::reject(Branch::MergeIncompatible));
+        }
+        if merged.stream.end_time != end_time {
+            return Err(surface::reject(Branch::SplitEndBeforeParent));
+        }
+        let violated = || surface::reject(Branch::LineageConservationViolated);
+        let accrued = stream::streamed_amount_at_segments(&first, boundary, &first_input.segments)?
+            .checked_add(stream::streamed_amount_at_segments(
+                &second,
+                boundary,
+                &second_input.segments,
+            )?)
+            .ok_or_else(violated)?;
+        let totals = (
+            first
+                .deposit
+                .checked_add(second.deposit)
+                .ok_or_else(violated)?,
+            first
+                .withdrawn
+                .checked_add(second.withdrawn)
+                .ok_or_else(violated)?,
+            accrued,
+        );
+        Self::check_lineage_conservation(
+            &first,
+            boundary,
+            first.start_time.min(second.start_time),
+            totals,
+            &[&merged],
+        )?;
+        let first = first_input.stream;
+        let second = second_input.stream;
         let merged_id = stream::reserve_stream_ids(&env, 1)?;
         let mut merged_stream = merged.stream;
         merged_stream.id = merged_id;
@@ -4445,6 +4474,78 @@ impl StreamingPayments {
     )]
     pub fn split_merge_lineage(env: Env, stream_id: u64) -> Option<StreamLineage> {
         lineage::get_lineage(&env, stream_id)
+    }
+
+    /// Re-checks planned lineage children against their parent(s)
+    /// (issue #837). `totals` is the parents' combined
+    /// `(deposit, withdrawn, accrued at boundary)`; the children must
+    /// reproduce all three exactly, keep the template parent's parties,
+    /// token, cancelability and clock, start at `start_time`, and carry
+    /// only schedule segments of the shape the planner emits: history
+    /// segments ending at or before the boundary and at most one tail
+    /// shape ending at the child's own end, each accruing no faster
+    /// than its allocation over its window (`basis_seconds` at least
+    /// the window), with the child's schedule accruing exactly its
+    /// deposit by its end. Together these rule out inflated/deflated
+    /// deposits, moved withdrawn, redirected claims and accelerated
+    /// accrual in a forwarded plan.
+    fn check_lineage_conservation(
+        template: &Stream,
+        boundary: u64,
+        start_time: u64,
+        totals: (i128, i128, i128),
+        children: &[&LineageChild],
+    ) -> Result<(), StreamError> {
+        let violated = || surface::reject(Branch::LineageConservationViolated);
+        let (mut deposit, mut withdrawn, mut accrued) = (0i128, 0i128, 0i128);
+        for child in children {
+            let s = &child.stream;
+            if s.status != StreamStatus::Active
+                || s.sender != template.sender
+                || s.recipient != template.recipient
+                || s.token != template.token
+                || s.cancelable != template.cancelable
+                || s.uses_oracle() != template.uses_oracle()
+                || s.start_time != start_time
+                || s.end_time <= s.start_time
+                || s.end_time - s.start_time > MAX_DURATION_SECONDS
+                || s.deposit <= 0
+                || s.withdrawn < 0
+                || s.withdrawn > s.deposit
+                || child.segments.len() > MAX_RATE_SEGMENTS
+            {
+                return Err(violated());
+            }
+            stream::validate_capacity(s.deposit, s.duration())?;
+            for segment in child.segments.iter() {
+                if segment.allocation < 0
+                    || segment.start_time < s.start_time
+                    || segment.start_time > boundary
+                    || segment.end_time <= segment.start_time
+                    || segment.end_time > s.end_time
+                    || segment.basis_seconds < segment.end_time - segment.start_time
+                    || (segment.end_time > boundary && segment.end_time != s.end_time)
+                {
+                    return Err(violated());
+                }
+            }
+            if stream::streamed_amount_at_segments(s, s.end_time, &child.segments)? != s.deposit {
+                return Err(violated());
+            }
+            deposit = deposit.checked_add(s.deposit).ok_or_else(violated)?;
+            withdrawn = withdrawn.checked_add(s.withdrawn).ok_or_else(violated)?;
+            accrued = accrued
+                .checked_add(stream::streamed_amount_at_segments(
+                    s,
+                    boundary,
+                    &child.segments,
+                )?)
+                .ok_or_else(violated)?;
+        }
+        if (deposit, withdrawn, accrued) != totals {
+            return Err(violated());
+        }
+        Ok(())
     }
 
     /// Ends a parent: `Cancelled`, with no payout (its value moved to children).

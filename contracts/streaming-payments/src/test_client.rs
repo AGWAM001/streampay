@@ -214,6 +214,20 @@ pub trait StreamingPaymentsApi {
     fn get_condition(env: Env, stream_id: u64) -> Option<StreamCondition>;
     fn is_release_gated(env: Env, stream_id: u64) -> bool;
 
+    // ------------------------------------------------------ stream rate swaps
+    fn propose_swap(
+        env: Env,
+        caller: Address,
+        leg_a_id: u64,
+        leg_b_id: u64,
+    ) -> Result<u64, StreamError>;
+    fn accept_swap(env: Env, caller: Address, swap_id: u64) -> Result<(), StreamError>;
+    fn cancel_swap_proposal(env: Env, caller: Address, swap_id: u64) -> Result<(), StreamError>;
+    fn settle_swap(env: Env, caller: Address, swap_id: u64) -> Result<(i128, i128), StreamError>;
+    fn unwind_swap(env: Env, caller: Address, swap_id: u64) -> Result<(), StreamError>;
+    fn get_swap(env: Env, swap_id: u64) -> Option<streampay_types::StreamSwap>;
+    fn get_stream_swap_id(env: Env, stream_id: u64) -> Option<u64>;
+
     // ------------------------------------------------------ integrator hooks
     // Registration lives in the admin contract; these are the admin-gated
     // setters it forwards to.

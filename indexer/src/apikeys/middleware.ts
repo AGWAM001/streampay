@@ -141,6 +141,9 @@ export function requiredScope(method: string, rawPath: string): ApiKeyScope | nu
   // Signed audit export (#803) and audit log search (#869): operator
   // surfaces, explicit so they can never drift into a read scope by accident.
   if (path === "/api/audit/export" || path === "/api/audit/search") return "operator:admin";
+  // Lag SLO status (#828): burn rates, budget and alert-path health are an
+  // operator surface, explicit so it cannot drift into a read scope.
+  if (path === "/api/slo/status") return "operator:admin";
   // Off-ramp status tracking (#772): reads are stream-adjacent data;
   // registering a tracker or supplying a SEP-10 token is an operator act
   // (the frontend proxy holds the key, end users never see it). This must

@@ -152,6 +152,18 @@ function sendJson(res: express.Response, status: number, body: unknown): express
     .send(JSON.stringify(body, (_key, value: unknown) => (typeof value === "bigint" ? value.toString() : value)));
 }
 
+/** Freshness contract field (#828), mirroring the X-Streampay-* headers. */
+function freshnessField(staleness: { watermark_ledger: number; lag_ms: number; lag_events: number; slo_ms: number; in_slo: boolean }) {
+  return {
+    surface: "analytics" as const,
+    as_of_ledger: staleness.watermark_ledger,
+    // Caught up with the journal tip is fresh however old the last event is.
+    lag_seconds: staleness.lag_events === 0 ? 0 : staleness.lag_ms / 1000,
+    threshold_seconds: staleness.slo_ms / 1000,
+    stale: !staleness.in_slo,
+  };
+}
+
 async function serveGated<T>(
   res: express.Response,
   store: AnalyticsStore,
@@ -168,10 +180,17 @@ async function serveGated<T>(
       error: "the requested view did not reach the required freshness before the wait expired",
       view,
       staleness: result.staleness,
+      freshness: freshnessField(result.staleness),
       waited_ms: result.waited_ms,
     });
   }
-  return sendJson(res, 200, { view, data: result.data, staleness: result.staleness, waited_ms: result.waited_ms });
+  return sendJson(res, 200, {
+    view,
+    data: result.data,
+    staleness: result.staleness,
+    freshness: freshnessField(result.staleness),
+    waited_ms: result.waited_ms,
+  });
 }
 
 async function serveCohort<T>(
@@ -193,6 +212,7 @@ async function serveCohort<T>(
       error: "the requested view did not reach the required freshness before the wait expired",
       view,
       staleness: result.staleness,
+      freshness: freshnessField(result.staleness),
       waited_ms: result.waited_ms,
     });
   }
@@ -204,7 +224,13 @@ async function serveCohort<T>(
     res.setHeader("X-Analytics-Schema", COHORT_EXPORT_SCHEMA);
     return res.send(csv(data));
   }
-  return sendJson(res, 200, { view, data, staleness: result.staleness, waited_ms: result.waited_ms });
+  return sendJson(res, 200, {
+    view,
+    data,
+    staleness: result.staleness,
+    freshness: freshnessField(result.staleness),
+    waited_ms: result.waited_ms,
+  });
 }
 
 /** Register the materialized-view and recovery surface. */
@@ -290,8 +316,10 @@ export function registerAnalyticsRoutes(app: express.Express, store: AnalyticsSt
       const unavailable = disabled(res);
       if (unavailable) return unavailable;
       const snapshot = store.snapshot();
+      const worst = snapshot.views.reduce((a, b) => (b.staleness.lag_ms > a.staleness.lag_ms ? b : a));
       return sendJson(res, 200, {
         ...snapshot,
+        freshness: freshnessField(worst.staleness),
         views: snapshot.views.map((entry) => ({ ...entry, help: VIEW_HELP[entry.view] })),
       });
     })

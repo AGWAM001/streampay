@@ -1673,7 +1673,7 @@ pub const RETIRED_CODES: &[StreamError] = &[
 /// code path itself.
 #[inline]
 pub fn reject(branch: Branch) -> StreamError {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testutils"))]
     trace::record(branch);
     branch.error()
 }
@@ -1683,7 +1683,12 @@ pub fn reject(branch: Branch) -> StreamError {
 /// The trace is thread-local: `cargo test` runs each test on its own thread and
 /// the contract executes synchronously on the caller's thread, so the matrix
 /// test observes exactly the branches it triggers — never a concurrent test's.
-#[cfg(test)]
+/// Gated on `test`/`testutils` (issue #830): the admin crate's matrix drives
+/// this contract as a dev-dependency, where `cfg(test)` is off, so the
+/// `testutils` feature is what lets it observe core branches fired
+/// transitively through admin entrypoints. Neither gate is enabled in the
+/// Wasm build, so this adds no deployed code.
+#[cfg(any(test, feature = "testutils"))]
 pub mod trace {
     use super::Branch;
     use std::cell::RefCell;

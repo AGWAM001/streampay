@@ -628,7 +628,12 @@ impl Branch {
                 "reclaim_expired",
                 "import_legacy_intent",
             ],
-            Branch::CapacityOverflow => &["accept_rate_change", "split_stream", "merge_streams"],
+            Branch::CapacityOverflow => &[
+                "schedule_stream",
+                "accept_rate_change",
+                "split_stream",
+                "merge_streams",
+            ],
             Branch::IntentNotPending => &[
                 "execute_scheduled",
                 "cancel_scheduled",
@@ -1156,6 +1161,43 @@ impl Branch {
 
 /// Funnel an expected failure through its branch. In non-test builds this
 /// is exactly the error it returns.
+#[inline]
 pub fn reject(branch: Branch) -> StreamError {
+    #[cfg(any(test, feature = "testutils"))]
+    trace::record(branch);
     branch.error()
+}
+
+/// Test-only branch trace (issue #830), mirroring the core registry's trace.
+///
+/// Thread-local for the same reason as the core's: `cargo test` runs each
+/// test on its own thread and the contract executes synchronously on the
+/// caller's thread. Gated on `test`/`testutils` so the core crate's matrix
+/// can observe admin branches fired cross-contract through its dev-dependency
+/// on this crate; neither gate is enabled in the Wasm build.
+#[cfg(any(test, feature = "testutils"))]
+pub mod trace {
+    use super::Branch;
+    use std::cell::RefCell;
+    use std::thread_local;
+    use std::vec::Vec;
+
+    thread_local! {
+        static HITS: RefCell<Vec<Branch>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Note that `branch` fired on this thread.
+    pub fn record(branch: Branch) {
+        HITS.with(|hits| hits.borrow_mut().push(branch));
+    }
+
+    /// Take the branches recorded since the last drain, leaving the trace empty.
+    pub fn drain() -> Vec<Branch> {
+        HITS.with(|hits| core::mem::take(&mut *hits.borrow_mut()))
+    }
+
+    /// Forget every recorded branch.
+    pub fn clear() {
+        HITS.with(|hits| hits.borrow_mut().clear());
+    }
 }

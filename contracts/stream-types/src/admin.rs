@@ -12,6 +12,15 @@
 //! governance actions (`SetSigners`, `SetVetoWindow`) are deliberately NOT
 //! here — they mutate governance state that lives in the admin contract
 //! itself, so they never cross the boundary.
+//!
+//! Trust boundary (issue #837): only the admin contract wired once via
+//! `set_admin_contract` may dispatch these actions, and the core
+//! contract re-checks each action's own bounds (fee cap, collectible
+//! treasury balance, upgrade delay, nominee binding, …) rather than
+//! applying them on trust. The specialized `admin_apply_*` setters
+//! (ownership/sender transfer, rate change, lineage split/merge)
+//! likewise re-validate their payloads in core. See
+//! `docs/THREAT_MODEL.md` Row 11 for the full caller/payload matrix.
 
 use crate::types::StreamPolicy;
 use soroban_sdk::{contracttype, Address, BytesN, Vec};

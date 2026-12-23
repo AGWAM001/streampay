@@ -21,6 +21,7 @@ use streampay_types::{
 use crate::dispute;
 use crate::events::{SwapExecuted, SwapProposed, SwapUnwound};
 use crate::stream::{self, DataKey, TTL_EXTEND_LEDGERS, TTL_THRESHOLD_LEDGERS};
+use crate::surface::{self, Branch};
 
 fn next_swap_id(env: &Env) -> Result<u64, StreamError> {
     let current: u64 = env
@@ -96,7 +97,7 @@ pub fn check_pair_conservation(
         || stream_b.withdrawn > streamed_b
         || streamed_b > stream_b.deposit
     {
-        return Err(StreamError::SwapInvariantViolation);
+        return Err(surface::reject(Branch::SwapInvariantViolation));
     }
 
     let combined_deposit = stream_a
@@ -109,21 +110,21 @@ pub fn check_pair_conservation(
         .ok_or(StreamError::MathOverflow)?;
     let refundable_a = streamed_a
         .checked_sub(stream_a.withdrawn)
-        .ok_or(StreamError::SwapInvariantViolation)?;
+        .ok_or_else(|| surface::reject(Branch::SwapInvariantViolation))?;
     let refundable_b = streamed_b
         .checked_sub(stream_b.withdrawn)
-        .ok_or(StreamError::SwapInvariantViolation)?;
+        .ok_or_else(|| surface::reject(Branch::SwapInvariantViolation))?;
     let combined_refundable = refundable_a
         .checked_add(refundable_b)
         .ok_or(StreamError::MathOverflow)?;
     let remaining_a = stream_a
         .deposit
         .checked_sub(streamed_a)
-        .ok_or(StreamError::SwapInvariantViolation)?;
+        .ok_or_else(|| surface::reject(Branch::SwapInvariantViolation))?;
     let remaining_b = stream_b
         .deposit
         .checked_sub(streamed_b)
-        .ok_or(StreamError::SwapInvariantViolation)?;
+        .ok_or_else(|| surface::reject(Branch::SwapInvariantViolation))?;
     let combined_remaining = remaining_a
         .checked_add(remaining_b)
         .ok_or(StreamError::MathOverflow)?;
@@ -134,7 +135,7 @@ pub fn check_pair_conservation(
         .ok_or(StreamError::MathOverflow)?;
 
     if combined_deposit != accounted {
-        return Err(StreamError::SwapInvariantViolation);
+        return Err(surface::reject(Branch::SwapInvariantViolation));
     }
     Ok(())
 }
@@ -146,7 +147,7 @@ pub fn compute_net_settlement(
     delta_b: i128,
 ) -> Result<(i128, i128, i128), StreamError> {
     if delta_a < 0 || delta_b < 0 {
-        return Err(StreamError::SwapInvariantViolation);
+        return Err(surface::reject(Branch::SwapInvariantViolation));
     }
     if delta_a >= delta_b {
         let net = delta_a
@@ -163,12 +164,12 @@ pub fn compute_net_settlement(
 
 fn ensure_stream_swappable(env: &Env, stream: &Stream, now: u64) -> Result<(), StreamError> {
     if stream.status != StreamStatus::Active {
-        return Err(StreamError::SwapIncompatibleStreams);
+        return Err(surface::reject(Branch::SwapIncompatibleStreams));
     }
     if stream::get_paused_at(env, stream.id).is_some()
         || dispute::get_dispute_opt(env, stream.id).is_some()
     {
-        return Err(StreamError::SwapIncompatibleStreams);
+        return Err(surface::reject(Branch::SwapIncompatibleStreams));
     }
     if let Some(existing_id) = get_stream_swap_id(env, stream.id) {
         if let Some(mut existing) = get_swap(env, existing_id) {
@@ -178,7 +179,7 @@ fn ensure_stream_swappable(env: &Env, stream: &Stream, now: u64) -> Result<(), S
                 clear_stream_swap_id(env, existing.leg_a_id);
                 clear_stream_swap_id(env, existing.leg_b_id);
             } else if existing.status != SwapStatus::Unwound {
-                return Err(StreamError::SwapAlreadyActive);
+                return Err(surface::reject(Branch::SwapAlreadyActive));
             }
         }
     }
@@ -193,7 +194,7 @@ pub fn propose_swap(
 ) -> Result<u64, StreamError> {
     caller.require_auth();
     if leg_a_id == leg_b_id {
-        return Err(StreamError::SwapIncompatibleStreams);
+        return Err(surface::reject(Branch::SwapIncompatibleStreams));
     }
 
     let now = env.ledger().timestamp();
@@ -201,7 +202,7 @@ pub fn propose_swap(
     let stream_b = stream::get_stream(env, leg_b_id)?;
 
     if stream_a.token != stream_b.token {
-        return Err(StreamError::SwapIncompatibleStreams);
+        return Err(surface::reject(Branch::SwapIncompatibleStreams));
     }
     ensure_stream_swappable(env, &stream_a, now)?;
     ensure_stream_swappable(env, &stream_b, now)?;
@@ -260,15 +261,15 @@ pub fn accept_swap(env: &Env, caller: &Address, swap_id: u64) -> Result<(), Stre
     caller.require_auth();
     let now = env.ledger().timestamp();
 
-    let mut swap = get_swap(env, swap_id).ok_or(StreamError::SwapNotFound)?;
+    let mut swap = get_swap(env, swap_id).ok_or_else(|| surface::reject(Branch::SwapNotFound))?;
     if swap.status != SwapStatus::Proposed {
-        return Err(StreamError::SwapNotProposed);
+        return Err(surface::reject(Branch::SwapNotProposed));
     }
     if *caller != swap.counterparty {
-        return Err(StreamError::SwapNotCounterparty);
+        return Err(surface::reject(Branch::SwapNotCounterparty));
     }
     if now >= swap.expires_at {
-        return Err(StreamError::SwapProposalExpired);
+        return Err(surface::reject(Branch::SwapProposalExpired));
     }
 
     let stream_a = stream::get_stream(env, swap.leg_a_id)?;
@@ -281,7 +282,7 @@ pub fn accept_swap(env: &Env, caller: &Address, swap_id: u64) -> Result<(), Stre
         || dispute::get_dispute_opt(env, stream_a.id).is_some()
         || dispute::get_dispute_opt(env, stream_b.id).is_some()
     {
-        return Err(StreamError::SwapIncompatibleStreams);
+        return Err(surface::reject(Branch::SwapIncompatibleStreams));
     }
 
     check_pair_conservation(env, &stream_a, &stream_b, now)?;
@@ -311,9 +312,9 @@ pub fn accept_swap(env: &Env, caller: &Address, swap_id: u64) -> Result<(), Stre
 
 pub fn cancel_swap_proposal(env: &Env, caller: &Address, swap_id: u64) -> Result<(), StreamError> {
     caller.require_auth();
-    let mut swap = get_swap(env, swap_id).ok_or(StreamError::SwapNotFound)?;
+    let mut swap = get_swap(env, swap_id).ok_or_else(|| surface::reject(Branch::SwapNotFound))?;
     if swap.status != SwapStatus::Proposed {
-        return Err(StreamError::SwapNotProposed);
+        return Err(surface::reject(Branch::SwapNotProposed));
     }
     if *caller != swap.proposed_by && *caller != swap.counterparty {
         return Err(StreamError::NotAuthorized);
@@ -352,10 +353,10 @@ fn settle_swap_internal(
 
     let delta_a = cur_a
         .checked_sub(swap.last_streamed_a)
-        .ok_or(StreamError::SwapInvariantViolation)?;
+        .ok_or_else(|| surface::reject(Branch::SwapInvariantViolation))?;
     let delta_b = cur_b
         .checked_sub(swap.last_streamed_b)
-        .ok_or(StreamError::SwapInvariantViolation)?;
+        .ok_or_else(|| surface::reject(Branch::SwapInvariantViolation))?;
 
     let (net_to_b, net_to_a, offset) = compute_net_settlement(delta_a, delta_b)?;
 
@@ -453,14 +454,14 @@ fn settle_swap_internal(
     if pay_b > 0 {
         client
             .try_transfer(&contract_addr, &stream_b.recipient, &pay_b)
-            .map_err(|_| StreamError::RecipientPayoutFailed)?
-            .map_err(|_| StreamError::RecipientPayoutFailed)?;
+            .map_err(|_| surface::reject(Branch::RecipientPayoutFailed))?
+            .map_err(|_| surface::reject(Branch::RecipientPayoutFailed))?;
     }
     if pay_a > 0 {
         client
             .try_transfer(&contract_addr, &stream_a.recipient, &pay_a)
-            .map_err(|_| StreamError::RecipientPayoutFailed)?
-            .map_err(|_| StreamError::RecipientPayoutFailed)?;
+            .map_err(|_| surface::reject(Branch::RecipientPayoutFailed))?
+            .map_err(|_| surface::reject(Branch::RecipientPayoutFailed))?;
     }
 
     Ok((net_to_b, net_to_a))
@@ -469,9 +470,9 @@ fn settle_swap_internal(
 pub fn settle_swap(env: &Env, caller: &Address, swap_id: u64) -> Result<(i128, i128), StreamError> {
     caller.require_auth();
     let now = env.ledger().timestamp();
-    let mut swap = get_swap(env, swap_id).ok_or(StreamError::SwapNotFound)?;
+    let mut swap = get_swap(env, swap_id).ok_or_else(|| surface::reject(Branch::SwapNotFound))?;
     if swap.status != SwapStatus::Active {
-        return Err(StreamError::SwapAlreadyUnwound);
+        return Err(surface::reject(Branch::SwapAlreadyUnwound));
     }
     settle_swap_internal(env, &mut swap, now)
 }
@@ -479,9 +480,9 @@ pub fn settle_swap(env: &Env, caller: &Address, swap_id: u64) -> Result<(i128, i
 pub fn unwind_swap(env: &Env, caller: &Address, swap_id: u64) -> Result<(), StreamError> {
     caller.require_auth();
     let now = env.ledger().timestamp();
-    let mut swap = get_swap(env, swap_id).ok_or(StreamError::SwapNotFound)?;
+    let mut swap = get_swap(env, swap_id).ok_or_else(|| surface::reject(Branch::SwapNotFound))?;
     if swap.status == SwapStatus::Unwound {
-        return Err(StreamError::SwapAlreadyUnwound);
+        return Err(surface::reject(Branch::SwapAlreadyUnwound));
     }
     if swap.status == SwapStatus::Proposed {
         return cancel_swap_proposal(env, caller, swap_id);
@@ -542,7 +543,7 @@ pub fn unwind_on_cancel(env: &Env, stream_id: u64, now: u64) -> Result<(), Strea
         match settle_swap_internal(env, &mut swap, now) {
             Ok(_) => {}
             Err(StreamError::RecipientPayoutFailed) => {
-                return Err(StreamError::RecipientPayoutFailed);
+                return Err(surface::reject(Branch::RecipientPayoutFailed));
             }
             Err(_) => {}
         }

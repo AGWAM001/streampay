@@ -68,6 +68,17 @@ import {
 } from "./outbox/replay.js";
 import { httpPushTransport } from "./outbox/http-transport.js";
 import { traceCorrelationRegistry } from "./telemetry.js";
+import {
+  FRESHNESS_HEADERS,
+  SloService,
+  resolveSloConfig,
+  sloConfigFromEnv,
+  type SloAlert,
+  type SloAlertSink,
+  type SloConfig,
+  type SloSurface,
+  type SurfaceReading,
+} from "./slo.js";
 import { createGracefulShutdown, installShutdownHandlers } from "./shutdown.js";
 import { AnomalyEngine } from "./anomaly/engine.js";
 import type { AnomalyAlertSink } from "./anomaly/alerts.js";
@@ -371,6 +382,21 @@ export interface HistoryOptions {
   redactAddresses?: boolean;
 }
 
+/**
+ * Lag SLOs / burn-rate alerting / read freshness (issue #828). The service
+ * is always constructed (status endpoint, freshness headers, metrics); the
+ * sampling timer only runs when `autostart` is set, which `run()` does —
+ * tests drive `tick()` through the status surface instead of leaking timers.
+ */
+export interface SloApiConfig {
+  slo: true;
+  config?: Partial<SloConfig>;
+  autostart?: boolean;
+  now?: () => number;
+  startedAtMs?: number;
+  alertSink?: SloAlertSink;
+}
+
 type FeatureApiConfig = WebhookApiConfig | AnomalyApiConfig | AnalyticsApiConfig | HealthApiConfig;
 type StatusApiConfig = { service: StatusService; rateLimiter?: RateLimiter };
 /**
@@ -386,7 +412,8 @@ type TrailingApiConfig =
   | Omit<OfframpApiConfig, "store">
   | ReportsApiConfig
   | ChatApiConfig
-  | StatusApiConfig;
+  | StatusApiConfig
+  | SloApiConfig;
 type OptionalApiConfig = GraphQLHandlerOptions | WasmOptions | HistoryOptions | FeatureApiConfig;
 
 function isWebhookApiConfig(value: OptionalApiConfig | undefined): value is WebhookApiConfig {
@@ -431,7 +458,8 @@ export function createApp(
   reportsApi?: ReportsApiConfig | TrailingApiConfig,
   chatApi?: ChatApiConfig | TrailingApiConfig,
   statusApi?: StatusApiConfig | TrailingApiConfig,
-  healthApi?: HealthApiConfig | TrailingApiConfig
+  healthApi?: HealthApiConfig | TrailingApiConfig,
+  sloApi?: SloApiConfig | TrailingApiConfig
 ): express.Express {
   // Before the upstream transports were added, slots 8–10 held the webhook,
   // anomaly and analytics configs. Recognise those shapes while retaining the
@@ -452,7 +480,7 @@ export function createApp(
   // offramp=vault/dnsLookup/lifetimeMs/allowHttpTransferServer/streamLookup,
   // reports=keyring+storageDir, chat=stateSecret+lookup, status=service.
   {
-    const trailing = [payslipApi, backfillManager, offrampApi, reportsApi, chatApi, statusApi, healthApi];
+    const trailing = [payslipApi, backfillManager, offrampApi, reportsApi, chatApi, statusApi, healthApi, sloApi];
     const has = (v: unknown, ...keys: string[]): boolean =>
       v !== null && typeof v === "object" && keys.every((k) => k in (v as object));
     const pick = <T,>(...keySets: string[][]): T | undefined =>
@@ -466,6 +494,7 @@ export function createApp(
     chatApi = pick<ChatApiConfig>(["stateSecret", "lookup"]);
     statusApi = pick<StatusApiConfig>(["service"]);
     healthApi = pick<HealthApiConfig>(["health"]);
+    sloApi = pick<SloApiConfig>(["slo"]);
   }
 
   const app = express();
@@ -495,6 +524,181 @@ export function createApp(
     registerApiKeyRoutes(app, store.apiKeys, config, meter);
   }
 
+  // ── Lag SLOs, burn-rate alerts, read freshness (issue #828) ─────────────
+  const sloConfig = resolveSloConfig(sloApi?.config);
+  const indexedLedger = (): number | null => {
+    const raw = store.getState("lastLedger");
+    const value = raw === undefined ? NaN : Number(raw);
+    return Number.isInteger(value) && value >= 0 ? value : null;
+  };
+  const sloReading = (surface: SloSurface): SurfaceReading => {
+    const asOfLedger = indexedLedger();
+    if (surface === "analytics") {
+      const snapshot = store.analytics.snapshot();
+      const behind = snapshot.views.filter((view) => view.staleness.lag_events > 0);
+      // Caught up with the journal tip is fresh however old the last event
+      // is; staleness only accrues while unfolded rows wait.
+      const lagSeconds =
+        behind.length === 0 && !snapshot.dirty
+          ? 0
+          : Math.max(0, ...snapshot.views.map((view) => view.staleness.lag_ms)) / 1000;
+      const watermarks = snapshot.views.map((view) => view.watermark.last_ledger).filter((ledger) => ledger > 0);
+      return {
+        lagSeconds,
+        asOfLedger: watermarks.length > 0 ? Math.min(...watermarks) : asOfLedger,
+        cause: "analytics_refresh",
+        detail: {
+          dirty: snapshot.dirty,
+          journal_seq: snapshot.journal_seq,
+          worst_lag_events: Math.max(0, ...snapshot.views.map((view) => view.staleness.lag_events)),
+        },
+      };
+    }
+    if (surface === "webhook") {
+      const outbox = store.outbox.stats();
+      const deliveries = store.webhooks.deliveryStats();
+      return {
+        lagSeconds: Math.max(outbox.oldestPendingAgeMs, deliveries.oldestPendingAgeMs) / 1000,
+        asOfLedger,
+        cause: "webhook_delivery",
+        detail: {
+          outbox_pending: outbox.depth.pending + outbox.depth.in_flight,
+          outbox_dead: outbox.depth.dead,
+          webhook_pending: deliveries.byState.pending,
+          webhook_dead_letter: deliveries.byState.dead_letter,
+        },
+      };
+    }
+    const endpoints = rpcHealth?.() ?? [];
+    const healthy = endpoints.filter((endpoint) => endpoint.healthy && endpoint.latestLedger > 0);
+    if (healthy.length > 0) {
+      const tip = Math.max(...healthy.map((endpoint) => endpoint.latestLedger));
+      const lagLedgers = Math.max(0, tip - (asOfLedger ?? tip));
+      return {
+        lagSeconds: lagLedgers * sloConfig.ledgerSeconds,
+        asOfLedger,
+        cause: "indexer_fault",
+        detail: {
+          rpc_tip_ledger: tip,
+          lag_ledgers: lagLedgers,
+          rpc_endpoints_healthy: healthy.length,
+          rpc_endpoints_total: endpoints.length,
+        },
+      };
+    }
+    // No RPC endpoint answers: fall back to the wall-clock age of the newest
+    // journalled ledger close and classify the cause as an RPC outage (or
+    // unknown when this app was built without RPC health at all).
+    const row = store.db
+      .prepare("SELECT MAX(ledger_closed_at) AS closed_at FROM events WHERE ledger <= ?")
+      .get(asOfLedger ?? Number.MAX_SAFE_INTEGER) as { closed_at: string | null };
+    const closedMs = row.closed_at === null ? NaN : Date.parse(row.closed_at);
+    const nowMs = sloApi?.now?.() ?? Date.now();
+    const ageSeconds = Number.isFinite(closedMs) ? (nowMs - closedMs) / 1000 : 0;
+    return {
+      lagSeconds: Math.max(0, ageSeconds),
+      asOfLedger,
+      cause: endpoints.length > 0 ? "rpc_outage" : "unknown",
+      clockSkewSeconds: ageSeconds < 0 ? -ageSeconds : 0,
+      detail: {
+        rpc_endpoints_healthy: 0,
+        rpc_endpoints_total: endpoints.length,
+        rpc_failures: endpoints.reduce((sum, endpoint) => sum + endpoint.failures, 0),
+      },
+    };
+  };
+  const sloService = new SloService({
+    db: store.db,
+    config: sloConfig,
+    now: sloApi?.now,
+    startedAtMs: sloApi?.startedAtMs,
+    sources: {
+      read: sloReading,
+      alertDelivery: () => {
+        const outbox = store.outbox.stats();
+        const deliveries = store.webhooks.deliveryStats();
+        return {
+          outbox: {
+            pending: outbox.depth.pending,
+            in_flight: outbox.depth.in_flight,
+            dead: outbox.depth.dead,
+            oldest_pending_age_seconds: outbox.oldestPendingAgeMs / 1000,
+            oldest_dead_age_seconds: outbox.oldestDeadAgeMs / 1000,
+          },
+          webhooks: {
+            pending: deliveries.byState.pending,
+            dead_letter: deliveries.byState.dead_letter,
+            oldest_pending_age_seconds: deliveries.oldestPendingAgeMs / 1000,
+          },
+        };
+      },
+      backfilling: () => {
+        try {
+          const row = store.db
+            .prepare(
+              "SELECT COUNT(*) AS n FROM backfill_jobs WHERE state IN ('pending', 'running', 'paused')"
+            )
+            .get() as { n: number };
+          return row.n > 0;
+        } catch {
+          return false;
+        }
+      },
+    },
+    sink:
+      sloApi?.alertSink ??
+      ((alert: SloAlert): number => {
+        console.log(JSON.stringify({ service: "streampay-indexer", component: "slo", ...alert }));
+        // Same queue the dispatcher drains: retries, dead-lettering and
+        // per-endpoint dedupe (deterministic id per incident transition)
+        // are inherited rather than reimplemented.
+        return store.webhooks.queueDeliveriesForEvent(
+          {
+            id: `${alert.alert_id}:${alert.event}:${alert.at}`,
+            name: alert.type,
+            streamId: null,
+            ledgerClosedAt: alert.at,
+            data: { ...alert },
+          },
+          { dedupe: true }
+        );
+      }),
+  });
+  if (sloApi?.autostart) sloService.start();
+  (app.locals as Record<string, unknown>).sloService = sloService;
+
+  // Freshness contract (#828): every read response carries the as-of ledger,
+  // lag and stale flag for its surface as headers, so clients can tell a
+  // lagging indexer from a quiet chain without a second call. Object-shaped
+  // responses (/health, /api/ingest/stats, /api/slo/status, analytics views)
+  // carry the same values as a `freshness` field.
+  app.use((req, res, next) => {
+    if (req.method === "GET") {
+      try {
+        const path = req.path.toLowerCase();
+        const surface: SloSurface = path.startsWith("/api/analytics/")
+          ? "analytics"
+          : path.startsWith("/api/outbox/") || path.startsWith("/api/webhooks/")
+            ? "webhook"
+            : "ingestion";
+        const freshness = sloService.freshness(surface);
+        if (freshness.as_of_ledger !== null) {
+          res.setHeader(FRESHNESS_HEADERS.asOfLedger, String(freshness.as_of_ledger));
+        }
+        res.setHeader(FRESHNESS_HEADERS.lagSeconds, String(freshness.lag_seconds));
+        res.setHeader(FRESHNESS_HEADERS.stale, String(freshness.stale));
+        res.setHeader(FRESHNESS_HEADERS.surface, freshness.surface);
+      } catch {
+        // Freshness is advisory; it must never fail the read it annotates.
+      }
+    }
+    next();
+  });
+
+  app.get("/api/slo/status", (_req, res) => {
+    res.json(sloService.status());
+  });
+
   // GraphQL read API over the same projections (#576). REST routes below
   // are unchanged; GraphQL is an additional read surface only.
   registerGraphQLRoutes(app, store, graphqlOptions);
@@ -513,6 +717,7 @@ export function createApp(
       ingest: ingestStats?.() ?? null,
       rpcEndpoints: rpcHealth?.() ?? [],
       checkpointSigner: proofConfig?.signer.publicKey() ?? null,
+      freshness: sloService.freshness("ingestion"),
     });
   });
 
@@ -810,7 +1015,9 @@ export function createApp(
   // guards are being exercised in production.
   app.get("/api/ingest/stats", (_req, res) => {
     const stats = ingestStats?.();
-    return stats ? res.json(stats) : res.status(503).json({ error: "ingestion not running" });
+    return stats
+      ? res.json({ ...stats, freshness: sloService.freshness("ingestion") })
+      : res.status(503).json({ error: "ingestion not running" });
   });
 
   // Resumable backfill progress API (issue #892): start bounded ledger-range
@@ -1405,6 +1612,7 @@ export function createApp(
     if (anomalyApi) sections.push(anomalyApi.metrics.render().trimEnd());
     if (analyticsApi && analyticsApi.enabled !== false) sections.push(analyticsApi.metrics.render(store.analytics.snapshot()).trimEnd());
     if (reportsApi) sections.push(reportsApi.metrics.render(reportsApi.store.storageSnapshot()).trimEnd());
+    sections.push(sloService.renderMetrics().trimEnd());
     if (sections.length === 0) sections.push("# no metrics configured");
     res.setHeader("Content-Type", "text/plain; version=0.0.4");
     return res.send(`${sections.join("\n")}\n`);
@@ -2379,6 +2587,9 @@ export async function run(): Promise<void> {
   // unchanged.
   const governedContractIds = adminContractId !== undefined ? [contractId, adminContractId] : [contractId];
   if (!Number.isFinite(pollInterval) || pollInterval < 250) throw new Error("POLL_INTERVAL_MS must be at least 250");
+  // Lag SLOs (#828): validated up front so an invalid threshold fails the
+  // boot instead of silently running with alerting misconfigured.
+  const sloConfig = sloConfigFromEnv(process.env);
 
   const webhookCipher = SecretCipher.fromEnv();
   if (webhookCipher === null) {
@@ -2987,7 +3198,9 @@ export async function run(): Promise<void> {
       apiToken: process.env[ANALYTICS_ENV.apiToken]?.trim() || undefined,
       defaultTenantId,
       addressOwners: parseStatementAddressOwners(process.env.STATEMENT_ADDRESS_TENANTS),
-    }
+    },
+    // Lag SLO sampling + burn-rate alerting (#828) on the configured cadence.
+    { slo: true, config: sloConfig, autostart: true }
   );
   if (process.env.INDEXER_API_KEYS_ENABLED === "1" && !process.env.INDEXER_API_ADMIN_TOKEN?.trim()) {
     console.warn(
@@ -3057,6 +3270,7 @@ export async function run(): Promise<void> {
       void backfillManager.stop();
       offrampPoller.stop();
       analyticsRefresher.stop();
+      (app.locals.sloService as SloService | undefined)?.stop();
       reportScheduler?.stop();
       server.close();
       // GraphQL subscribers get a `close` frame (reason server_shutdown) and a clean end (#894).

@@ -647,6 +647,52 @@
         }
       }
     },
+    "/api/slo/status": {
+      "get": {
+        "operationId": "getSloStatus",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {
+            "LegacyBearer": []
+          }
+        ],
+        "x-required-scope": "operator:admin",
+        "summary": "Lag SLO status: per-surface burn rates, error budget and alert-path health (issue #828). Every GET read response also carries X-Streampay-As-Of-Ledger, X-Streampay-Lag-Seconds, X-Streampay-Stale and X-Streampay-Freshness-Surface headers.",
+        "tags": [
+          "Observability"
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "200": {
+            "description": "SLO status with per-surface freshness, tier burn rates, budget remaining, suppression state, SLI definitions and alert-delivery queue health.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "generated_at",
+                    "target",
+                    "surfaces",
+                    "alert_delivery"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/outbox/consumers": {
       "get": {
         "operationId": "listOutboxConsumers",
@@ -3285,6 +3331,57 @@
           }
         }
       },
+      "Freshness": {
+        "description": "Read freshness contract (issue #828): how far behind chain truth this answer is. Mirrors the X-Streampay-As-Of-Ledger / X-Streampay-Lag-Seconds / X-Streampay-Stale / X-Streampay-Freshness-Surface response headers.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "surface",
+          "as_of_ledger",
+          "lag_seconds",
+          "threshold_seconds",
+          "stale"
+        ],
+        "properties": {
+          "surface": {
+            "type": "string",
+            "enum": [
+              "ingestion",
+              "analytics",
+              "webhook"
+            ]
+          },
+          "as_of_ledger": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lag_seconds": {
+            "type": "number"
+          },
+          "threshold_seconds": {
+            "type": "number"
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "cause": {
+            "type": "string",
+            "enum": [
+              "none",
+              "rpc_outage",
+              "indexer_fault",
+              "analytics_refresh",
+              "webhook_delivery",
+              "unknown"
+            ]
+          },
+          "generated_at": {
+            "type": "string"
+          }
+        }
+      },
       "HealthResponse": {
         "type": "object",
         "additionalProperties": false,
@@ -3295,7 +3392,8 @@
           "cursor",
           "ingest",
           "rpcEndpoints",
-          "checkpointSigner"
+          "checkpointSigner",
+          "freshness"
         ],
         "properties": {
           "ok": {
@@ -3337,6 +3435,9 @@
               "string",
               "null"
             ]
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/Freshness"
           }
         }
       },
@@ -3364,6 +3465,9 @@
           },
           "budget": {
             "$ref": "#/components/schemas/RateBudgetSnapshot"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/Freshness"
           }
         }
       },
@@ -4564,6 +4668,7 @@
           "view",
           "data",
           "staleness",
+          "freshness",
           "waited_ms"
         ],
         "properties": {
@@ -4655,6 +4760,9 @@
                 "type": "boolean"
               }
             }
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/Freshness"
           },
           "waited_ms": {
             "type": "integer"
@@ -5388,6 +5496,7 @@
           "view",
           "data",
           "staleness",
+          "freshness",
           "waited_ms"
         ],
         "properties": {
@@ -5400,6 +5509,9 @@
           },
           "staleness": {
             "$ref": "#/components/schemas/AnalyticsStaleness"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/Freshness"
           },
           "waited_ms": {
             "type": "integer"
@@ -5576,6 +5688,7 @@
           "view",
           "data",
           "staleness",
+          "freshness",
           "waited_ms"
         ],
         "properties": {
@@ -5588,6 +5701,9 @@
           },
           "staleness": {
             "$ref": "#/components/schemas/AnalyticsStaleness"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/Freshness"
           },
           "waited_ms": {
             "type": "integer"

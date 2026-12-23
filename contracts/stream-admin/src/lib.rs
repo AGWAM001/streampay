@@ -34,7 +34,7 @@
 //! `require_auth`, i.e. Soroban invoker auth — the admin contract can only
 //! authorize calls it initiated).
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testutils"))]
 extern crate std;
 
 use soroban_sdk::{
@@ -59,7 +59,13 @@ mod lineage;
 mod ownership;
 mod policy;
 mod rate;
+#[cfg(any(test, feature = "testutils"))]
+pub mod schedule;
+#[cfg(not(any(test, feature = "testutils")))]
 mod schedule;
+#[cfg(any(test, feature = "testutils"))]
+pub mod sponsor;
+#[cfg(not(any(test, feature = "testutils")))]
 mod sponsor;
 pub mod surface;
 pub mod template_registry;
@@ -78,10 +84,19 @@ mod fixture;
 mod refusing_fixture;
 
 #[cfg(test)]
+mod admin_trust_boundary_test;
+
+#[cfg(test)]
 mod conditions_test;
 
 #[cfg(test)]
 mod dispute_lifecycle_test;
+
+#[cfg(test)]
+mod error_surface_test;
+
+#[cfg(test)]
+mod migration_test;
 
 #[cfg(test)]
 mod dispute_test;
@@ -131,7 +146,9 @@ mod vesting_test;
 mod withdraw_many_test;
 
 pub use events::{StreamsCreated, TemplateApproved, TemplateInstantiated};
-pub use governance::{GovernanceAction, Proposal};
+pub use governance::{
+    GovernanceAction, Proposal, DEFAULT_VETO_WINDOW_SECONDS, MAX_SIGNERS, MIN_VETO_WINDOW_SECONDS,
+};
 
 #[cfg_attr(
     not(target_family = "wasm"),
@@ -550,7 +567,7 @@ impl StreamAdmin {
             .get(&AdminDataKey::Governor)
             .unwrap();
         if caller != &governor {
-            return Err(StreamError::NotGovernor);
+            return Err(surface::reject(Branch::GovernorNotAllowed));
         }
         caller.require_auth();
         Ok(())
@@ -1645,6 +1662,13 @@ impl StreamAdmin {
             OwnershipRole::Sender => s.sender.clone(),
             OwnershipRole::Recipient => s.recipient.clone(),
         };
+        // Stale-proposal guard (#837): the proposer must still hold the
+        // role. If it moved through another path after the proposal was
+        // recorded, accepting would overwrite the successor's role
+        // without their consent.
+        if pending.proposed_by != previous_owner {
+            return Err(surface::reject(surface::Branch::AcceptNotTarget));
+        }
         let admin_address = env.current_contract_address();
         match Self::core_client(&env).try_admin_apply_ownership_transfer(
             &admin_address,
@@ -1834,6 +1858,10 @@ impl StreamAdmin {
         amount_per_second: i128,
     ) -> Result<(), StreamError> {
         Self::require_not_frozen(&env)?;
+        // The proposer must authorize the proposal (#837): without this
+        // anyone could record an offer in a party's name and squat the
+        // pending-proposal slot until it expires.
+        caller.require_auth();
         let s = match Self::core_client(&env).try_get_stream(&stream_id) {
             Ok(Ok(s)) => s,
             Ok(Err(_)) => panic!("core get_stream return conversion failed"),
@@ -2616,7 +2644,7 @@ impl StreamAdmin {
                 // entry. Reporting it as a skip would leave the ledger claiming
                 // that money left when nothing moved, so the whole call
                 // reverts and the host discards every entry's effects instead.
-                return Err(StreamError::RecipientPayoutFailed);
+                return Err(surface::reject(Branch::RecipientPayoutFailed));
             }
             let entry = match result {
                 Ok(amount) => {
@@ -2674,9 +2702,9 @@ impl StreamAdmin {
             .storage()
             .instance()
             .get(&AdminDataKey::Governor)
-            .ok_or(StreamError::NotGovernor)?;
+            .ok_or_else(|| surface::reject(Branch::GovernorNotAllowed))?;
         if caller != governor {
-            return Err(StreamError::NotGovernor);
+            return Err(surface::reject(Branch::GovernorNotAllowed));
         }
         vesting::approve_vesting_template(&env, template_id, version, template)
     }
@@ -2717,12 +2745,12 @@ impl StreamAdmin {
                 &end_time,
                 &template.cancelable,
             )
-            .map_err(|_| StreamError::TemplateValidationFailed)?
-            .map_err(|_| StreamError::TemplateValidationFailed)?;
+            .map_err(|_| surface::reject(Branch::TemplateValidationFailed))?
+            .map_err(|_| surface::reject(Branch::TemplateValidationFailed))?;
 
         core.try_admin_set_rate_segments(&env.current_contract_address(), &stream_id, &segments)
-            .map_err(|_| StreamError::TemplateValidationFailed)?
-            .map_err(|_| StreamError::TemplateValidationFailed)?;
+            .map_err(|_| surface::reject(Branch::TemplateValidationFailed))?
+            .map_err(|_| surface::reject(Branch::TemplateValidationFailed))?;
 
         Ok(stream_id)
     }

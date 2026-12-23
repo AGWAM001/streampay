@@ -32,6 +32,19 @@ admin gate a merge gate rather than a deploy/local gate.
 Everything above that section is the history of how the gate got here, kept
 because each re-baseline records *why* the number moved, not just where it is.
 
+**Issue #837 note (admin trust boundary):** core gains payload
+re-validation in the `admin_apply*` setters, deliberately offset by
+deduplicating the wired-admin gate that was previously inlined in all
+24 privileged setters into one `require_wired_admin` helper, and by
+reusing existing error branches (no new entrypoints, types or error
+codes, so `contractspecv0` does not grow). The admin contract gains
+two small guards. No new byte measurement is claimed here: the audit
+environment had no `stellar-cli` v30+ (the SDK refuses a plain
+`cargo build` for the Wasm target), so both artifacts must be
+re-measured with `stellar contract build` + `npm run wasm:size`
+before merge, against the 1,027 B core / 4,389 B admin headroom
+above.
+
 Goal: keep the deployed `streampay_contract.wasm` **below 60 KB** without any
 behavior change, so the contract stays cheap to deploy and close to the
 Soroban instruction/size comfort zone while the CI size budget

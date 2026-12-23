@@ -658,6 +658,20 @@ describe("indexer read-API routes conform to openapi.json", () => {
     assert.equal(response.json.ingest.budget.healthyEndpoints, 1);
   });
 
+  it("GET /api/slo/status", async () => {
+    const response = await request(baseUrl, "/api/slo/status");
+    assert.equal(response.status, 200);
+    assertResponse("getSloStatus", response.status, response.json);
+    assert.equal(response.json.target, 0.999);
+    assert.ok(response.json.surfaces.ingestion);
+    assert.ok(response.json.surfaces.analytics.tiers.fast);
+    assert.ok(response.json.alert_delivery.outbox);
+    // Freshness contract headers ride along on the read (#828).
+    assert.equal(response.headers["x-streampay-freshness-surface"], "ingestion");
+    assert.ok(response.headers["x-streampay-lag-seconds"] !== undefined);
+    assert.ok(response.headers["x-streampay-stale"] !== undefined);
+  });
+
   it("GET /streams?recipient=", async () => {
     const response = await request(baseUrl, `/streams?recipient=${encodeURIComponent(stream.recipient!)}`);
     assert.equal(response.status, 200);

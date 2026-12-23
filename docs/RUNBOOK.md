@@ -1320,3 +1320,71 @@ the caller rather than relaxing the fleet's gates. `wait_ms` is capped by
 `ANALYTICS_MAX_WAIT_MS`; increasing either only masks a slow writer and consumes
 request capacity. Once healthy, verify a request at the current ledger succeeds
 and reports `waited_ms` consistent with actual catch-up.
+
+---
+
+## Indexer lag SLO burn-rate alerts (#828)
+
+Burn-rate alerts arrive as `indexer.slo_alert` webhook events (and one JSON
+log line each). Tiers: **page** at 14.4× burn over 1h+5m or 6× over 6h+30m,
+**ticket** at 1× over 3d+6h, against a 99.9%/30d target. One notification
+per incident, re-notification at most hourly, one `resolved` notification
+when the short window recovers. Start every response with:
+
+```bash
+curl -s http://localhost:8787/api/slo/status | jq '.surfaces, .alert_delivery, .suppressed'
+```
+
+### Read the `cause` first
+
+- **`rpc_outage`** — no RPC endpoint is answering; ingestion lag is measured
+  from the newest journalled ledger close. This is an upstream problem, not
+  an indexer fault: check endpoint health on `GET /health`
+  (`rpcEndpoints`), provider status, and `RPC_URL_FALLBACK_*` coverage.
+  Do not restart the indexer into a dead RPC; it will only add restart
+  grace. When RPC recovers, catch-up is automatic.
+- **`indexer_fault`** — RPC tip is ahead of the indexed-through ledger.
+  Check `GET /api/ingest/stats` (tick `caughtUp`, gaps, rate budget),
+  ledger-gap telemetry, and whether a backfill is competing for the budget.
+- **`analytics_refresh`** — views trail the journal. Check
+  `streampay_analytics_dirty` (reorg rebuild pending),
+  `streampay_analytics_errors_total`, and refresh throughput vs
+  `ANALYTICS_THROUGHPUT_BUDGET_EPS`; see [docs/ANALYTICS.md](./ANALYTICS.md).
+- **`webhook_delivery`** — oldest undelivered intent/delivery is aging.
+  Follow the outbox alerts above (`IndexerOutboxDepthDiverging` etc.).
+
+### If the alert path itself is lagging
+
+`alert_delivery` in the status payload (and
+`streampay_slo_alert_delivery_dead` on `/metrics`) shows the webhook/outbox
+queue that carries these alerts. Dead letters there mean pages are not
+reaching subscribers even though incidents fire: inspect
+`GET /api/outbox/dlq`, fix the endpoint, replay. An alert with
+`delivery_queued: 0` in the status tier block means no endpoint subscribes
+to `indexer.slo_alert` — the log line is the only copy.
+
+### Maintenance suppression
+
+Before planned downtime, deploys with long catch-up, or a large backfill,
+declare a window so the time neither pages nor burns budget:
+
+```bash
+SLO_MAINTENANCE_UNTIL=2026-12-24T02:00:00Z   # from boot until this instant
+# or explicit windows:
+SLO_MAINTENANCE_WINDOWS=2026-12-24T00:00:00Z/2026-12-24T02:00:00Z
+```
+
+Suppressed samples are still recorded (visible in `slo_samples` with
+`suppression='maintenance'`) and `GET /api/slo/status` reports
+`suppressed.active`. Restart catch-up (`SLO_RESTART_GRACE_MS`, default 5m)
+and active backfills suppress automatically. An incident already firing
+when suppression starts stays firing — it resolves only on measured
+recovery after suppression lifts, never silently.
+
+### Budget exhausted / ticket tier
+
+`budget.remaining_ratio ≤ 0` means the 30-day budget is spent: freeze
+risky indexer changes, prioritise the surface with the worst burn, and
+consider tightening thresholds only with a recorded decision — raising a
+threshold to stop alerts spends trust, not budget. Clock-skew exclusions
+(`suppression='clock_skew'`) point at host NTP, not the indexer.
