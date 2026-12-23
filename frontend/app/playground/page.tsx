@@ -76,6 +76,8 @@ const MAINNET_REFUSED =
   !isTestnetPassphrase(CONFIGURED_PASSPHRASE) ||
   !isTestnetPassphrase(SANDBOX_NETWORK_PASSPHRASE);
 
+const EPHEMERAL_SIGNING_DOMAIN = "playground-ephemeral-testnet";
+
 const COPY = {
   back: "← Back to StreamPay",
   kicker: "INTERACTIVE DOCS PLAYGROUND",
