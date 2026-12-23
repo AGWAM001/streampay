@@ -40,6 +40,7 @@ import SalaryBandsSettingsPage from "@/app/settings/salary-bands/page";
 import SimulatorPage from "@/app/simulator/page";
 import StreamPage from "@/app/stream/[id]/page";
 import TxBuilderPage from "@/app/tx-builder/page";
+import PlaygroundPage from "@/app/playground/page";
 import RumPage from "@/app/rum/page";
 import DocsPage from "@/app/docs/page";
 import ComparePage from "@/app/compare/page";
@@ -502,6 +503,12 @@ describe("real-route WCAG 2.2 AA gate (#842)", () => {
     await renderPage(<TxBuilderPage />);
     expect(container.querySelector("h1")?.textContent).toBeTruthy();
     await expectNoAxeViolations("/tx-builder");
+  });
+
+  it("/playground renders the real page with no axe violations", async () => {
+    await renderPage(<PlaygroundPage />);
+    expect(container.querySelector("h1")?.textContent).toBeTruthy();
+    await expectNoAxeViolations("/playground");
   });
 
   it("/rum renders the real page with no axe violations", async () => {

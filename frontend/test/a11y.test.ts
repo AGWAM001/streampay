@@ -943,6 +943,7 @@ describe("route a11y coverage inventory (#842)", () => {
     "/governance",
     "/listings",
     "/passkey",
+    "/playground",
     "/pay/[ref]",
     "/rum",
     "/settings",
