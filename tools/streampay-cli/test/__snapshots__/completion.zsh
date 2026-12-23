@@ -7,7 +7,7 @@ _streampay() {
   for ((i = 2; i < CURRENT; i++)); do
     w=${words[i]}
     case $w in
-      (--contract|--network|--rpc-url|--passphrase|--signer|--source|--key-file|--secret-env|--password-env|--signed-xdr|--profile|--config|--idempotency-key|--idempotency-journal|--token|--recipient|--deposit|--days|--stream-id|--amount|--interval|--out|--unset|--manifest|--confirm|--checkpoint|--spec|--kind|--name|--diff) ((i++)); continue ;;
+      (--contract|--network|--rpc-url|--passphrase|--signer|--source|--key-file|--secret-env|--password-env|--signed-xdr|--profile|--config|--idempotency-key|--idempotency-journal|--token|--recipient|--deposit|--days|--stream-id|--amount|--interval|--out|--unset|--manifest|--confirm|--checkpoint|--spec|--kind|--name|--diff|--path|--routing|--language|--core-id|--admin-id|--governor) ((i++)); continue ;;
       (-*) continue ;;
     esac
     if [[ -z $cmd ]]; then cmd=$w; elif [[ -z $sub ]]; then sub=$w; fi
@@ -17,15 +17,16 @@ _streampay() {
     (--network) compadd -- testnet mainnet; return ;;
     (--signer) compadd -- env file ledger; return ;;
     (--kind) compadd -- function error event; return ;;
-    (--key-file|--signed-xdr|--config|--idempotency-journal|--out|--manifest|--checkpoint|--spec|--diff) _files; return ;;
-    (--contract|--rpc-url|--passphrase|--source|--secret-env|--password-env|--profile|--idempotency-key|--token|--recipient|--deposit|--days|--stream-id|--amount|--interval|--unset|--confirm|--name) return 1 ;;
+    (--language) compadd -- all typescript python rust; return ;;
+    (--key-file|--signed-xdr|--config|--idempotency-journal|--out|--manifest|--checkpoint|--spec|--diff|--path|--routing) _files; return ;;
+    (--contract|--rpc-url|--passphrase|--source|--secret-env|--password-env|--profile|--idempotency-key|--token|--recipient|--deposit|--days|--stream-id|--amount|--interval|--unset|--confirm|--name|--core-id|--admin-id|--governor) return 1 ;;
   esac
 
   opts=(--contract --network --rpc-url --passphrase --signer --source --key-file --secret-env --password-env --dry-run --signed-xdr --profile --config --idempotency-key --idempotency-journal --idempotency-allow-expired --json --help)
   case $cmd in
     ("")
       if [[ $cur != -* ]]; then
-        compadd -- create withdraw cancel top-up claim-all status get tui key profile completion batch abi help
+        compadd -- create withdraw cancel top-up claim-all status get tui key profile completion batch abi migrate help
         return
       fi
       ;;
@@ -68,6 +69,17 @@ _streampay() {
       ;;
     (batch) opts+=(--manifest --confirm --checkpoint) ;;
     (abi) opts+=(--spec --kind --name --diff) ;;
+    (migrate)
+      if [[ -z $sub && $cur != -* ]]; then
+        compadd -- check codemod pair
+        return
+      fi
+      case $sub in
+        (check) opts+=(--path --routing) ;;
+        (codemod) opts+=(--path --routing --write --language) ;;
+        (pair) opts+=(--core-id --admin-id --governor --routing) ;;
+      esac
+      ;;
     (help) ;;
   esac
   compadd -- $opts

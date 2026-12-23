@@ -55,6 +55,7 @@ pub mod create_stream;
 pub mod error_taxonomy;
 mod generated;
 pub mod idempotency;
+pub mod routing;
 pub mod subscription;
 pub mod vectors;
 

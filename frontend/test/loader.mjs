@@ -61,6 +61,14 @@ export async function resolve(specifier, context, nextResolve) {
 }
 
 export async function load(url, context, nextLoad) {
+  if (url.startsWith("file:") && url.endsWith(".json")) {
+    const source = await readFile(fileURLToPath(url), "utf8");
+    return {
+      format: "module",
+      shortCircuit: true,
+      source: `export default ${source};`,
+    };
+  }
   if (url.startsWith("file:") && (url.endsWith(".tsx") || (url.endsWith(".ts") && !url.includes("node_modules")))) {
     const filePath = fileURLToPath(url);
     const source = await readFile(filePath, "utf8");

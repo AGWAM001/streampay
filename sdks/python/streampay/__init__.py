@@ -63,6 +63,15 @@ from .errors import (
     classify_error,
     is_retryable_error,
 )
+from ._routing import (
+    ADMIN_ONLY_METHODS,
+    CORE_ONLY_METHODS,
+    ROUTING,
+    ROUTING_SPEC_FINGERPRINT,
+    SHARED_METHODS,
+    contracts_for_method,
+    method_routes_to,
+)
 from .retry import with_retry
 from .idempotency import (
     DEFAULT_DEDUPE_WINDOW_SECONDS,
@@ -111,10 +120,12 @@ __version__ = CONTRACT_VERSION
 
 __all__ = [
     "ADMIN_METHODS",
+    "ADMIN_ONLY_METHODS",
     "AvailableArgs",
     "CancelStreamArgs",
     "Client",
     "CONTRACT_VERSION",
+    "CORE_ONLY_METHODS",
     "ContractEvent",
     "CreateStreamArgs",
     "FailureKind",
@@ -125,7 +136,10 @@ __all__ = [
     "MAX_PAGE_SIZE",
     "METHODS",
     "PUBLIC_PASSPHRASE",
+    "ROUTING",
+    "ROUTING_SPEC_FINGERPRINT",
     "RecipientStreamsArgs",
+    "SHARED_METHODS",
     "SPEC_FINGERPRINT",
     "ScVal",
     "SenderStreamsArgs",
@@ -137,7 +151,9 @@ __all__ = [
     "StreamPayError",
     "classify_contract_error",
     "classify_error",
+    "contracts_for_method",
     "is_retryable_error",
+    "method_routes_to",
     "with_retry",
     "DEFAULT_DEDUPE_WINDOW_SECONDS",
     "FileIdempotencyStore",

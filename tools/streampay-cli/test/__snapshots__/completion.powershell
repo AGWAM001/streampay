@@ -10,13 +10,14 @@ Register-ArgumentCompleter -CommandName streampay -ScriptBlock {
   '--network' { @('testnet', 'mainnet') }
   '--signer' { @('env', 'file', 'ledger') }
   '--kind' { @('function', 'error', 'event') }
+  '--language' { @('all', 'typescript', 'python', 'rust') }
     default { $null }
   }
-  if ($null -eq $candidates -and @('--contract', '--network', '--rpc-url', '--passphrase', '--signer', '--source', '--secret-env', '--password-env', '--profile', '--idempotency-key', '--token', '--recipient', '--deposit', '--days', '--stream-id', '--amount', '--interval', '--unset', '--confirm', '--kind', '--name') -contains $prev) { return }
+  if ($null -eq $candidates -and @('--contract', '--network', '--rpc-url', '--passphrase', '--signer', '--source', '--secret-env', '--password-env', '--profile', '--idempotency-key', '--token', '--recipient', '--deposit', '--days', '--stream-id', '--amount', '--interval', '--unset', '--confirm', '--kind', '--name', '--language', '--core-id', '--admin-id', '--governor') -contains $prev) { return }
   if ($null -eq $candidates) {
     $candidates = @('--contract', '--network', '--rpc-url', '--passphrase', '--signer', '--source', '--key-file', '--secret-env', '--password-env', '--dry-run', '--signed-xdr', '--profile', '--config', '--idempotency-key', '--idempotency-journal', '--idempotency-allow-expired', '--json', '--help')
     switch ($cmd) {
-      '' { $candidates = @('create', 'withdraw', 'cancel', 'top-up', 'claim-all', 'status', 'get', 'tui', 'key', 'profile', 'completion', 'batch', 'abi', 'help') + $candidates }
+      '' { $candidates = @('create', 'withdraw', 'cancel', 'top-up', 'claim-all', 'status', 'get', 'tui', 'key', 'profile', 'completion', 'batch', 'abi', 'migrate', 'help') + $candidates }
   'create' { $candidates += @('--token', '--recipient', '--deposit', '--days', '--cancelable'); switch ($sub) {
 
     default { } } }
@@ -60,6 +61,11 @@ Register-ArgumentCompleter -CommandName streampay -ScriptBlock {
     default { } } }
   'abi' { $candidates += @('--spec', '--kind', '--name', '--diff'); switch ($sub) {
 
+    default { } } }
+  'migrate' { $candidates += @('check', 'codemod', 'pair'); switch ($sub) {
+    'check' { $candidates += @('--path', '--routing') }
+    'codemod' { $candidates += @('--path', '--routing', '--write', '--language') }
+    'pair' { $candidates += @('--core-id', '--admin-id', '--governor', '--routing') }
     default { } } }
   'help' { $candidates += @(); switch ($sub) {
 

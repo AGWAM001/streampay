@@ -6,6 +6,7 @@ import type { AnalyticsMetrics } from "./metrics.js";
 import type { AnalyticsRefresher } from "./refresh.js";
 import { generateStatementBundle, StatementError } from "./statement.js";
 import type { AnalyticsStore } from "./store.js";
+import { PAYROLL_EXPORT_SCHEMA, PayrollError, type PayrollAnalytics } from "./payroll-runs.js";
 import {
   COHORT_EXPORT_SCHEMA,
   COHORT_GRANULARITIES,
@@ -42,6 +43,10 @@ export interface AnalyticsApiConfig {
   trustProxyHops?: number;
   /** Signed accrual statement export (#829); absent answers 503. */
   statements?: StatementsApiConfig;
+  /** Payroll analytics layer (#824); absent answers 503 for payroll routes. */
+  payroll?: PayrollAnalytics;
+  /** Stellar address -> tenant id for sender-scoped payroll authorisation. */
+  addressOwners?: Record<string, string>;
 }
 
 const MAX_FORECAST_POINTS = 10_000;
@@ -262,6 +267,17 @@ export function registerAnalyticsRoutes(app: express.Express, store: AnalyticsSt
         .catch((err: unknown) => {
           if (err instanceof RouteError) {
             res.status(err.status).json({ error: err.message });
+            return;
+          }
+          if (err instanceof PayrollError) {
+            const status = err.code === "run_not_found" || err.code === "centre_not_found" || err.code === "stream_not_found"
+              ? 404
+              : err.code === "stream_not_owned"
+                ? 403
+                : err.code === "duplicate"
+                  ? 409
+                  : 400;
+            res.status(status).json({ error: err.message, code: err.code });
             return;
           }
           res.status(500).json({ error: sanitizeError(err), code: "internal_error" });
@@ -578,6 +594,216 @@ export function registerAnalyticsRoutes(app: express.Express, store: AnalyticsSt
       const unavailable = disabled(res);
       if (unavailable) return unavailable;
       return sendJson(res, 200, { ...store.stats(), worker: api.refresher.stats() });
+    })
+  );
+
+  // ── Payroll analytics (#824) ───────────────────────────────────────────────
+  // Every route is sender-scoped. Mapping metadata is API-managed and
+  // off-chain; amounts stay decimal strings and are never summed across tokens.
+  const payroll = api.payroll;
+  const payrollDisabled = (res: express.Response): express.Response | null => {
+    const unavailable = disabled(res);
+    if (unavailable) return unavailable;
+    if (!payroll) {
+      return sendJson(res, 503, { code: "payroll_analytics_unavailable", error: "payroll analytics is not configured" });
+    }
+    return null;
+  };
+  const owners = api.addressOwners ?? api.statements?.addressOwners;
+  const payrollAddressAllowed = (req: express.Request, address: string): boolean => {
+    const principal = req.apiKeyPrincipal;
+    if (!principal || principal.legacy || principal.scopes.includes("operator:admin")) return true;
+    return owners?.[address] === principal.tenantId;
+  };
+  const payrollSender = (req: express.Request, raw: unknown, res: express.Response): string | null => {
+    if (typeof raw !== "string" || raw.trim() === "" || raw.trim().length > 128) {
+      throw new RouteError(400, "sender is required");
+    }
+    const sender = raw.trim();
+    if (!payrollAddressAllowed(req, sender)) {
+      sendJson(res, 403, {
+        code: "address_not_authorised",
+        error: "this API key is not authorised to read this sender's payroll analytics",
+      });
+      return null;
+    }
+    return sender;
+  };
+  const payrollPeriod = (req: express.Request, res: express.Response): { sender: string; fromMs: number; toMs: number } | null => {
+    const sender = payrollSender(req, req.query["sender"], res);
+    if (sender === null) return null;
+    const fromMs = queryInt(req.query["from_ms"], "from_ms");
+    const toMs = queryInt(req.query["to_ms"], "to_ms");
+    if (fromMs === undefined || toMs === undefined) {
+      throw new RouteError(400, "from_ms and to_ms are required");
+    }
+    if (fromMs > toMs) throw new RouteError(400, "from_ms must not exceed to_ms");
+    return { sender, fromMs, toMs };
+  };
+
+  app.get(
+    "/api/analytics/payroll/runs",
+    route((req, res) => {
+      const unavailable = payrollDisabled(res);
+      if (unavailable) return unavailable;
+      const sender = payrollSender(req, req.query["sender"], res);
+      if (sender === null) return undefined;
+      const runs = payroll!.listRuns(sender, {
+        limit: queryInt(req.query["limit"], "limit"),
+        offset: queryInt(req.query["offset"], "offset"),
+      });
+      return sendJson(res, 200, { sender, runs, watermark: payroll!.watermark() });
+    })
+  );
+
+  app.post(
+    "/api/analytics/payroll/runs",
+    route((req, res) => {
+      const unavailable = payrollDisabled(res);
+      if (unavailable) return unavailable;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const sender = payrollSender(req, body["sender"], res);
+      if (sender === null) return undefined;
+      const run = payroll!.createRun({
+        sender,
+        name: String(body["name"] ?? ""),
+        description: typeof body["description"] === "string" ? body["description"] : null,
+        id: typeof body["id"] === "string" ? body["id"] : undefined,
+      });
+      return sendJson(res, 201, { run, watermark: payroll!.watermark() });
+    }, true)
+  );
+
+  app.get(
+    "/api/analytics/payroll/cost-centres",
+    route((req, res) => {
+      const unavailable = payrollDisabled(res);
+      if (unavailable) return unavailable;
+      const sender = payrollSender(req, req.query["sender"], res);
+      if (sender === null) return undefined;
+      const centres = payroll!.listCostCentres(sender, {
+        limit: queryInt(req.query["limit"], "limit"),
+        offset: queryInt(req.query["offset"], "offset"),
+      });
+      return sendJson(res, 200, { sender, cost_centres: centres, watermark: payroll!.watermark() });
+    })
+  );
+
+  app.post(
+    "/api/analytics/payroll/cost-centres",
+    route((req, res) => {
+      const unavailable = payrollDisabled(res);
+      if (unavailable) return unavailable;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const sender = payrollSender(req, body["sender"], res);
+      if (sender === null) return undefined;
+      const centre = payroll!.createCostCentre({
+        sender,
+        code: String(body["code"] ?? ""),
+        name: String(body["name"] ?? ""),
+        id: typeof body["id"] === "string" ? body["id"] : undefined,
+      });
+      return sendJson(res, 201, { cost_centre: centre, watermark: payroll!.watermark() });
+    }, true)
+  );
+
+  app.get(
+    "/api/analytics/payroll/assignments",
+    route((req, res) => {
+      const unavailable = payrollDisabled(res);
+      if (unavailable) return unavailable;
+      const sender = payrollSender(req, req.query["sender"], res);
+      if (sender === null) return undefined;
+      const assignments = payroll!.listAssignments(sender, {
+        streamId: queryText(req.query["stream_id"], "stream_id"),
+        runId: queryText(req.query["run_id"], "run_id"),
+        costCentreId: queryText(req.query["cost_centre_id"], "cost_centre_id"),
+        limit: queryInt(req.query["limit"], "limit"),
+        offset: queryInt(req.query["offset"], "offset"),
+      });
+      return sendJson(res, 200, { sender, assignments, watermark: payroll!.watermark() });
+    })
+  );
+
+  app.post(
+    "/api/analytics/payroll/assignments",
+    route((req, res) => {
+      const unavailable = payrollDisabled(res);
+      if (unavailable) return unavailable;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const sender = payrollSender(req, body["sender"], res);
+      if (sender === null) return undefined;
+      const effectiveFromMs = body["effective_from_ms"];
+      if (typeof effectiveFromMs !== "number") {
+        throw new RouteError(400, "effective_from_ms is required and must be a number");
+      }
+      const assignment = payroll!.assignStream({
+        sender,
+        streamId: String(body["stream_id"] ?? ""),
+        runId: String(body["run_id"] ?? ""),
+        costCentreId: typeof body["cost_centre_id"] === "string" ? body["cost_centre_id"] : null,
+        effectiveFromMs,
+      });
+      return sendJson(res, 201, { assignment, watermark: payroll!.watermark() });
+    }, true)
+  );
+
+  app.get(
+    "/api/analytics/payroll/runs/:id/summary",
+    route((req, res) => {
+      const unavailable = payrollDisabled(res);
+      if (unavailable) return unavailable;
+      const period = payrollPeriod(req, res);
+      if (period === null) return undefined;
+      const summary = payroll!.runSummary({
+        ...period,
+        runId: String(req.params.id ?? ""),
+        token: queryText(req.query["token"], "token"),
+      });
+      const format = parseFormat(req.query["format"]);
+      if (format === "csv") {
+        res.status(200);
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Content-Disposition", `attachment; filename="payroll-run-${summary.run_id}.csv"`);
+        res.setHeader("X-Analytics-Schema", PAYROLL_EXPORT_SCHEMA);
+        return res.send(payroll!.runSummaryCsv(summary));
+      }
+      return sendJson(res, 200, payroll!.runSummaryExport(summary));
+    })
+  );
+
+  app.get(
+    "/api/analytics/payroll/runs/:id/forecast-actual",
+    route((req, res) => {
+      const unavailable = payrollDisabled(res);
+      if (unavailable) return unavailable;
+      const period = payrollPeriod(req, res);
+      if (period === null) return undefined;
+      return sendJson(
+        res,
+        200,
+        payroll!.forecastVsActual({ ...period, runId: String(req.params.id ?? "") })
+      );
+    })
+  );
+
+  app.get(
+    "/api/analytics/payroll/centres",
+    route((req, res) => {
+      const unavailable = payrollDisabled(res);
+      if (unavailable) return unavailable;
+      const period = payrollPeriod(req, res);
+      if (period === null) return undefined;
+      return sendJson(
+        res,
+        200,
+        payroll!.centreBreakdown({
+          ...period,
+          runId: queryText(req.query["run_id"], "run_id"),
+          costCentreId: queryText(req.query["cost_centre_id"], "cost_centre_id"),
+          token: queryText(req.query["token"], "token"),
+        })
+      );
     })
   );
 }

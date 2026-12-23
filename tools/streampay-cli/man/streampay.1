@@ -140,6 +140,44 @@ Filter surface entries by name
 .TP
 .B \-\-diff <file>
 Second contract spec JSON file to diff against
+.SS migrate
+Check and migrate integrations to the core+admin contract split
+.SS migrate check
+Report legacy single\-contract config and admin methods routed to core
+.TP
+.B \-\-path <file>
+Project file or directory to check or rewrite (default: current directory)
+.TP
+.B \-\-routing <file>
+Generated routing table (default: sdks/spec/routing.json)
+.SS migrate codemod
+Rewrite common single\-contract client patterns (dry\-run diff by default)
+.TP
+.B \-\-path <file>
+Project file or directory to check or rewrite (default: current directory)
+.TP
+.B \-\-routing <file>
+Generated routing table (default: sdks/spec/routing.json)
+.TP
+.B \-\-write
+Apply the codemod changes to files
+.TP
+.B \-\-language <all|typescript|python|rust>
+Limit the codemod to one language (default: all)
+.SS migrate pair
+Verify admin core_contract()/governor() views match the supplied wiring
+.TP
+.B \-\-core\-id <value>
+Expected core contract id
+.TP
+.B \-\-admin\-id <value>
+Admin contract id to query
+.TP
+.B \-\-governor <value>
+Expected governor address (optional)
+.TP
+.B \-\-routing <file>
+Generated routing table (default: sdks/spec/routing.json)
 .SS help
 Show usage
 .SH GLOBAL OPTIONS

@@ -9,7 +9,7 @@ function __streampay_positionals
             continue
         end
         switch $t
-            case --contract --network --rpc-url --passphrase --signer --source --key-file --secret-env --password-env --signed-xdr --profile --config --idempotency-key --idempotency-journal --token --recipient --deposit --days --stream-id --amount --interval --out --unset --manifest --confirm --checkpoint --spec --kind --name --diff
+            case --contract --network --rpc-url --passphrase --signer --source --key-file --secret-env --password-env --signed-xdr --profile --config --idempotency-key --idempotency-journal --token --recipient --deposit --days --stream-id --amount --interval --out --unset --manifest --confirm --checkpoint --spec --kind --name --diff --path --routing --language --core-id --admin-id --governor
                 set skip 1
             case '-*'
             case '*'
@@ -65,6 +65,7 @@ complete -c streampay -n '__streampay_depth 0' -f -a profile -d 'Manage named ne
 complete -c streampay -n '__streampay_depth 0' -f -a completion -d 'Print a shell completion script'
 complete -c streampay -n '__streampay_depth 0' -f -a batch -d 'Execute a batch manifest offline (dry-run preview unless --confirm yes)'
 complete -c streampay -n '__streampay_depth 0' -f -a abi -d 'Explore a contract spec offline'
+complete -c streampay -n '__streampay_depth 0' -f -a migrate -d 'Check and migrate integrations to the core+admin contract split'
 complete -c streampay -n '__streampay_depth 0' -f -a help -d 'Show usage'
 
 # create
@@ -128,3 +129,18 @@ complete -c streampay -n '__streampay_is abi' -l spec -r -F -d 'Contract spec JS
 complete -c streampay -n '__streampay_is abi' -l kind -x -a 'function error event' -d 'Surface kind to show'
 complete -c streampay -n '__streampay_is abi' -l name -x -d 'Filter surface entries by name'
 complete -c streampay -n '__streampay_is abi' -l diff -r -F -d 'Second contract spec JSON file to diff against'
+
+# migrate
+complete -c streampay -n '__streampay_is migrate; and __streampay_depth 1' -f -a check -d 'Report legacy single-contract config and admin methods routed to core'
+complete -c streampay -n '__streampay_is migrate check' -l path -r -F -d 'Project file or directory to check or rewrite (default: current directory)'
+complete -c streampay -n '__streampay_is migrate check' -l routing -r -F -d 'Generated routing table (default: sdks/spec/routing.json)'
+complete -c streampay -n '__streampay_is migrate; and __streampay_depth 1' -f -a codemod -d 'Rewrite common single-contract client patterns (dry-run diff by default)'
+complete -c streampay -n '__streampay_is migrate codemod' -l path -r -F -d 'Project file or directory to check or rewrite (default: current directory)'
+complete -c streampay -n '__streampay_is migrate codemod' -l routing -r -F -d 'Generated routing table (default: sdks/spec/routing.json)'
+complete -c streampay -n '__streampay_is migrate codemod' -l write -d 'Apply the codemod changes to files'
+complete -c streampay -n '__streampay_is migrate codemod' -l language -x -a 'all typescript python rust' -d 'Limit the codemod to one language (default: all)'
+complete -c streampay -n '__streampay_is migrate; and __streampay_depth 1' -f -a pair -d 'Verify admin core_contract()/governor() views match the supplied wiring'
+complete -c streampay -n '__streampay_is migrate pair' -l core-id -x -d 'Expected core contract id'
+complete -c streampay -n '__streampay_is migrate pair' -l admin-id -x -d 'Admin contract id to query'
+complete -c streampay -n '__streampay_is migrate pair' -l governor -x -d 'Expected governor address (optional)'
+complete -c streampay -n '__streampay_is migrate pair' -l routing -r -F -d 'Generated routing table (default: sdks/spec/routing.json)'

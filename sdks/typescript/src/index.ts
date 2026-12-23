@@ -1,4 +1,5 @@
 export * from "./generated.js";
+export * from "./routing.js";
 
 export { StreamPayClient, signerFromKeypair } from "./client.js";
 export type { BuildUnsignedOptions, ImportSignedOptions, Signer, StreamPayClientOptions, SubmitSignedOptions } from "./client.js";

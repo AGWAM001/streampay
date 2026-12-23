@@ -93,6 +93,7 @@ import { FEEDBACK_LABELS, type Detection, type FeedbackLabel, type Observation, 
 import { AnalyticsMetrics } from "./analytics/metrics.js";
 import { AnalyticsRefresher } from "./analytics/refresh.js";
 import { registerAnalyticsRoutes, type AnalyticsApiConfig } from "./analytics/api.js";
+import { registerHealthRoutes, type HealthApiConfig } from "./health/api.js";
 import { registerAuditSearchRoutes } from "./audit/search.js";
 import { ANALYTICS_ENV, DEFAULT_ANALYTICS_CONFIG } from "./analytics/types.js";
 import { GrpcIndexerServer } from "./grpc/server.js";
@@ -370,7 +371,7 @@ export interface HistoryOptions {
   redactAddresses?: boolean;
 }
 
-type FeatureApiConfig = WebhookApiConfig | AnomalyApiConfig | AnalyticsApiConfig;
+type FeatureApiConfig = WebhookApiConfig | AnomalyApiConfig | AnalyticsApiConfig | HealthApiConfig;
 type StatusApiConfig = { service: StatusService; rateLimiter?: RateLimiter };
 /**
  * Trailing feature configs were appended one PR at a time, so callers
@@ -400,8 +401,12 @@ function isAnalyticsApiConfig(value: OptionalApiConfig | undefined): value is An
   return value !== undefined && "refresher" in value;
 }
 
+function isHealthApiConfig(value: OptionalApiConfig | undefined): value is HealthApiConfig {
+  return value !== undefined && typeof value === "object" && "health" in value;
+}
+
 function isFeatureApiConfig(value: OptionalApiConfig | undefined): value is FeatureApiConfig {
-  return isWebhookApiConfig(value) || isAnomalyApiConfig(value) || isAnalyticsApiConfig(value);
+  return isWebhookApiConfig(value) || isAnomalyApiConfig(value) || isAnalyticsApiConfig(value) || isHealthApiConfig(value);
 }
 
 export function createApp(
@@ -425,7 +430,8 @@ export function createApp(
   offrampApi?: Omit<OfframpApiConfig, "store"> | TrailingApiConfig,
   reportsApi?: ReportsApiConfig | TrailingApiConfig,
   chatApi?: ChatApiConfig | TrailingApiConfig,
-  statusApi?: StatusApiConfig | TrailingApiConfig
+  statusApi?: StatusApiConfig | TrailingApiConfig,
+  healthApi?: HealthApiConfig | TrailingApiConfig
 ): express.Express {
   // Before the upstream transports were added, slots 8–10 held the webhook,
   // anomaly and analytics configs. Recognise those shapes while retaining the
@@ -434,6 +440,7 @@ export function createApp(
     if (isWebhookApiConfig(option)) webhookApi ??= option;
     else if (isAnomalyApiConfig(option)) anomalyApi ??= option;
     else if (isAnalyticsApiConfig(option)) analyticsApi ??= option;
+    else if (isHealthApiConfig(option)) healthApi ??= option;
   }
   if (isFeatureApiConfig(graphqlOptions)) graphqlOptions = undefined;
   if (isFeatureApiConfig(wasmOptions)) wasmOptions = undefined;
@@ -445,7 +452,7 @@ export function createApp(
   // offramp=vault/dnsLookup/lifetimeMs/allowHttpTransferServer/streamLookup,
   // reports=keyring+storageDir, chat=stateSecret+lookup, status=service.
   {
-    const trailing = [payslipApi, backfillManager, offrampApi, reportsApi, chatApi, statusApi];
+    const trailing = [payslipApi, backfillManager, offrampApi, reportsApi, chatApi, statusApi, healthApi];
     const has = (v: unknown, ...keys: string[]): boolean =>
       v !== null && typeof v === "object" && keys.every((k) => k in (v as object));
     const pick = <T,>(...keySets: string[][]): T | undefined =>
@@ -458,6 +465,7 @@ export function createApp(
     reportsApi = pick<ReportsApiConfig>(["keyring", "storageDir"]);
     chatApi = pick<ChatApiConfig>(["stateSecret", "lookup"]);
     statusApi = pick<StatusApiConfig>(["service"]);
+    healthApi = pick<HealthApiConfig>(["health"]);
   }
 
   const app = express();
@@ -2341,6 +2349,10 @@ export function createApp(
     });
   }
 
+  // Stream health scoring API (#825): per-stream scores/factors, address
+  // roll-ups, durable threshold alert rules and recompute.
+  if (healthApi) registerHealthRoutes(app, healthApi);
+
   return app;
 }
 
@@ -2441,6 +2453,17 @@ export async function run(): Promise<void> {
   const analyticsMetrics = new AnalyticsMetrics();
   const analyticsRefresher = new AnalyticsRefresher(store.analytics, analyticsMetrics);
   if (analyticsEnabled) analyticsRefresher.start();
+  // Stream health (#825): recompute scores and evaluate threshold alerts on a
+  // cadence. Cooldown/dedupe state is durable in SQLite, so a restart resumes
+  // without re-paging incidents that were already notified.
+  const healthTimer = setInterval(() => {
+    try {
+      store.health.recompute();
+    } catch (error) {
+      console.error("[indexer] health recompute failed:", sanitizeError(error));
+    }
+  }, envInt("HEALTH_RECOMPUTE_INTERVAL_MS", 30_000));
+  healthTimer.unref();
 
   const { directory, defaultTenantId } = directoryFromEnv();
   const webhookMetrics = new WebhookMetrics({
@@ -2933,6 +2956,8 @@ export async function run(): Promise<void> {
       mutationRateLimitPerSecond: Math.max(1, envInt(ANALYTICS_ENV.mutationRate, 5)),
       trustProxyHops: envNonNegativeInt("TRUST_PROXY_HOPS", 0),
       statements: statementExport,
+      payroll: store.payroll,
+      addressOwners: parseStatementAddressOwners(process.env.STATEMENT_ADDRESS_TENANTS),
     },
     // Scoped API keys (#811). Enforcement is opt-in so existing deployments
     // keep their current auth until an operator provisions keys and flips
@@ -2956,7 +2981,13 @@ export async function run(): Promise<void> {
     },
     reportsApi,
     chatApi,
-    { service: statusService, rateLimiter: statusRateLimiter }
+    { service: statusService, rateLimiter: statusRateLimiter },
+    {
+      health: store.health,
+      apiToken: process.env[ANALYTICS_ENV.apiToken]?.trim() || undefined,
+      defaultTenantId,
+      addressOwners: parseStatementAddressOwners(process.env.STATEMENT_ADDRESS_TENANTS),
+    }
   );
   if (process.env.INDEXER_API_KEYS_ENABLED === "1" && !process.env.INDEXER_API_ADMIN_TOKEN?.trim()) {
     console.warn(
@@ -3020,6 +3051,7 @@ export async function run(): Promise<void> {
       shuttingDown = true;
       clearInterval(pollTimer);
       clearInterval(statusNotifyTimer);
+      clearInterval(healthTimer);
       retentionScheduler.stop();
       warehouseScheduler?.stop();
       void backfillManager.stop();

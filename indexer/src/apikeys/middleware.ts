@@ -109,6 +109,11 @@ export function requiredScope(method: string, rawPath: string): ApiKeyScope | nu
   // Rebuild/refresh mutate analytics state; a read key must not reach them.
   if (path === "/api/analytics/rebuild" || path === "/api/analytics/refresh") return "analytics:admin";
   if (path.startsWith("/api/analytics/")) return "analytics:read";
+  // Stream health (#825): reads are analytics:read; rule management and
+  // recompute mutate durable state and are operator-only.
+  if (path.startsWith("/api/health/")) {
+    return method === "GET" ? "analytics:read" : "operator:admin";
+  }
   if (path.startsWith("/api/webhooks/")) return "webhooks:admin";
   // Chat app install/uninstall and channel management are operator actions
   // (their public callbacks/interactions are allow-listed above).

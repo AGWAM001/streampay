@@ -303,12 +303,28 @@
       "sha256": "4bbc77a8978042aabc69692cd33bc61687dfc040ccd4d590cf12fb33c0b2bc8d"
     },
     {
+      "path": "sdks/python/src/streampay/_routing.py",
+      "sha256": "b70548452007c3ca4cee75df227215a3000d06b0239bc27d7f5465c12128b60c"
+    },
+    {
       "path": "sdks/python/streampay/_generated.py",
       "sha256": "8b4d026e14b08421d7d6ebe7baa454419e8e9c8788975d9d7b03ccff81d04a4d"
     },
     {
+      "path": "sdks/python/streampay/_routing.py",
+      "sha256": "b70548452007c3ca4cee75df227215a3000d06b0239bc27d7f5465c12128b60c"
+    },
+    {
       "path": "sdks/rust/src/generated.rs",
       "sha256": "6c7db7d2716b00f2b50adbeca15f7f1943aa7afb716b0e5bc56791871268f6e6"
+    },
+    {
+      "path": "sdks/rust/src/routing.rs",
+      "sha256": "a2b18ee86150570046c7bdc225ef9a2b5aecaa82e77791a07899864b21125580"
+    },
+    {
+      "path": "sdks/spec/routing.json",
+      "sha256": "78527164ef9da7930dff262f3863bf777c3a22c0c29d3b3c29d0b4112737eb14"
     },
     {
       "path": "sdks/typescript/src/generated.ts",
@@ -317,7 +333,11 @@
     {
       "path": "sdks/typescript/src/methods.ts",
       "sha256": "6c1d83771029680eda20639525bba94f7e9548fd21572589ed23d1f1c663bf36"
+    },
+    {
+      "path": "sdks/typescript/src/routing.ts",
+      "sha256": "cef1b9d447bb3e3e95a1b20f00f2687603de559432be8f078d85288b8f9a9c96"
     }
   ],
-  "sha256": "fed343e233d739b0803a774cd59cfbcf806362f72071205902dd74521f4ebbf7"
+  "sha256": "c6f7f4a17cd2d20a4bd9e6e8ed0133fddacfd2054750c8ab6a5b4901c87b488c"
 }

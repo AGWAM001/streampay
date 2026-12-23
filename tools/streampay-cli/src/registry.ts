@@ -56,6 +56,8 @@ const STREAM_ID: OptionSpec = { name: "stream-id", kind: "value", description: "
 const AMOUNT: OptionSpec = { name: "amount", kind: "value", description: "Amount in smallest token units" };
 const WATCH: OptionSpec = { name: "watch", kind: "flag", description: "Poll and emit JSON Lines, one line per state change" };
 const INTERVAL: OptionSpec = { name: "interval", kind: "value", description: "Watch poll interval in milliseconds (default 5000, minimum 1000)" };
+const MIGRATE_PATH: OptionSpec = { name: "path", kind: "file", description: "Project file or directory to check or rewrite (default: current directory)" };
+const MIGRATE_ROUTING: OptionSpec = { name: "routing", kind: "file", description: "Generated routing table (default: sdks/spec/routing.json)" };
 
 export const COMMANDS: readonly CommandSpec[] = [
   {
@@ -140,6 +142,43 @@ export const COMMANDS: readonly CommandSpec[] = [
       { name: "kind", kind: "enum", values: ["function", "error", "event"], description: "Surface kind to show" },
       { name: "name", kind: "value", description: "Filter surface entries by name" },
       { name: "diff", kind: "file", description: "Second contract spec JSON file to diff against" },
+    ],
+  },
+  {
+    name: "migrate",
+    description: "Check and migrate integrations to the core+admin contract split",
+    options: [],
+    subcommands: [
+      {
+        name: "check",
+        description: "Report legacy single-contract config and admin methods routed to core",
+        options: [MIGRATE_PATH, MIGRATE_ROUTING],
+      },
+      {
+        name: "codemod",
+        description: "Rewrite common single-contract client patterns (dry-run diff by default)",
+        options: [
+          MIGRATE_PATH,
+          MIGRATE_ROUTING,
+          { name: "write", kind: "flag", description: "Apply the codemod changes to files" },
+          {
+            name: "language",
+            kind: "enum",
+            values: ["all", "typescript", "python", "rust"],
+            description: "Limit the codemod to one language (default: all)",
+          },
+        ],
+      },
+      {
+        name: "pair",
+        description: "Verify admin core_contract()/governor() views match the supplied wiring",
+        options: [
+          { name: "core-id", kind: "value", description: "Expected core contract id" },
+          { name: "admin-id", kind: "value", description: "Admin contract id to query" },
+          { name: "governor", kind: "value", description: "Expected governor address (optional)" },
+          MIGRATE_ROUTING,
+        ],
+      },
     ],
   },
   { name: "help", description: "Show usage", options: [] },

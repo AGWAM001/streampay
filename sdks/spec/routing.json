@@ -1,0 +1,1341 @@
+{
+  "admin_only_methods": [
+    "accept_governor",
+    "accept_ownership_transfer",
+    "accept_rate_change",
+    "accept_sender_transfer",
+    "approve_template",
+    "approve_vesting_template",
+    "attest_condition",
+    "beneficiary_spend",
+    "cancel_ownership_transfer",
+    "cancel_rate_change",
+    "cancel_scheduled",
+    "cancel_upgrade",
+    "core_contract",
+    "create_streams",
+    "create_streams_batch",
+    "deprecate_template",
+    "enroll_beneficiary",
+    "execute_scheduled",
+    "execute_upgrade",
+    "expire_dispute",
+    "expire_sender_transfer",
+    "get_beneficiary_public_key",
+    "get_hook",
+    "get_intent",
+    "get_latest_vesting_tpl_ver",
+    "get_sponsor",
+    "get_stream_lineage",
+    "get_template",
+    "get_template_status",
+    "get_vesting_template",
+    "governance_bootstrap",
+    "governance_execute",
+    "governance_is_initialized",
+    "governance_proposal",
+    "governance_proposal_count",
+    "governance_propose",
+    "governance_sign",
+    "governance_signers",
+    "governance_veto",
+    "governance_veto_window",
+    "governor",
+    "import_legacy_intent",
+    "instantiate_template",
+    "instantiate_vesting_template",
+    "is_template_deprecated",
+    "list_templates",
+    "merge_streams",
+    "migrate_templates",
+    "nominate_governor",
+    "pending_ownership_transfer",
+    "pending_rate_change",
+    "pending_sender_transfer",
+    "policy_accept_handoff",
+    "policy_admin",
+    "policy_cancel_handoff",
+    "policy_execute_asset",
+    "policy_get_queued_asset",
+    "policy_init",
+    "policy_pending_admin",
+    "policy_propose_asset",
+    "policy_propose_handoff",
+    "policy_set_timelock_delay",
+    "policy_timelock_delay",
+    "propose_ownership_transfer",
+    "propose_rate_change",
+    "propose_sender_transfer",
+    "propose_upgrade",
+    "raise_dispute",
+    "reclaim_expired",
+    "register_condition",
+    "register_hook",
+    "register_sponsor",
+    "register_template",
+    "required_dispute_bond",
+    "resolve_dispute",
+    "resolve_template_mapping",
+    "rotate_operator_key",
+    "schedule_stream",
+    "sender_intents",
+    "set_fee_bps",
+    "set_frozen",
+    "set_oracle_config",
+    "set_sponsor_active",
+    "set_stream_policy",
+    "split_stream",
+    "sponsor_period_spend",
+    "sponsored_withdraw",
+    "submit_oracle_time",
+    "supersede_template",
+    "unregister_hook",
+    "verify_template_lineage",
+    "withdraw_many",
+    "withdraw_treasury"
+  ],
+  "contracts": {
+    "admin": {
+      "crate": "stream-admin",
+      "description": "Governance, policy, sponsorship, scheduling, disputes, ownership, rate, oracle-admin, lineage and batch withdrawals for StreamPay \u2014 the admin half of the split contract.",
+      "label": "admin",
+      "name": "StreamAdmin",
+      "version": "0.1.0"
+    },
+    "core": {
+      "crate": "streampay-contract",
+      "description": "Continuous, linear streaming payments on Stellar (Soroban).",
+      "label": "core",
+      "name": "StreamingPayments",
+      "version": "0.3.0"
+    }
+  },
+  "core_only_methods": [
+    "accept_swap",
+    "admin_apply",
+    "admin_apply_lineage_merge",
+    "admin_apply_lineage_split",
+    "admin_apply_ownership_transfer",
+    "admin_apply_rate_change",
+    "admin_apply_sender_transfer",
+    "admin_consume_legacy_intent",
+    "admin_dispute_expire",
+    "admin_dispute_raise",
+    "admin_dispute_resolve",
+    "admin_expire_condition",
+    "admin_get_hook",
+    "admin_persist_stream",
+    "admin_policy_apply_asset",
+    "admin_record_attestation",
+    "admin_refund_intent",
+    "admin_register_condition",
+    "admin_set_hook",
+    "admin_set_rate_segments",
+    "admin_set_transfer_pending",
+    "admin_sponsored_withdraw",
+    "admin_submit_oracle_time",
+    "admin_unset_hook",
+    "admin_withdraw_one",
+    "available",
+    "cancel_stream",
+    "cancel_swap_proposal",
+    "create_stream",
+    "create_stream_with_nft",
+    "create_stream_with_oracle",
+    "create_stream_with_refund",
+    "dispute_count",
+    "draw_advance",
+    "frozen_until",
+    "get_advance",
+    "get_condition_attestation",
+    "get_receivables_config",
+    "get_reputation",
+    "get_stream",
+    "get_stream_policy",
+    "get_stream_swap_id",
+    "get_swap",
+    "is_frozen",
+    "is_sweepable",
+    "lineage_input",
+    "migrate_storage",
+    "migrate_stream_version",
+    "migration_begin_export",
+    "migration_begin_import",
+    "migration_export",
+    "migration_export_page",
+    "migration_finalize_export",
+    "migration_finalize_import",
+    "migration_globals",
+    "migration_import",
+    "migration_import_page",
+    "migration_page_root",
+    "migration_progress",
+    "oracle_config",
+    "oracle_report",
+    "pause_stream",
+    "pending_upgrade",
+    "policy_is_asset_allowed",
+    "propose_swap",
+    "rate_segments",
+    "recipient_streams",
+    "refund_target",
+    "repay_advance",
+    "reputation_score",
+    "resolve_time",
+    "resume_stream",
+    "schema_version",
+    "sender_streams",
+    "set_admin_contract",
+    "set_receivables_config",
+    "set_refund_target",
+    "settle_swap",
+    "split_merge_lineage",
+    "stream_fee",
+    "stream_nft_link",
+    "stream_record_version",
+    "sweep_stream",
+    "top_up",
+    "total_streams",
+    "treasury_status",
+    "unwind_swap",
+    "verify_treasury",
+    "withdraw",
+    "withdraw_max"
+  ],
+  "methods": {
+    "accept_governor": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "accept_ownership_transfer": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "accept_rate_change": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "accept_sender_transfer": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "accept_swap": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_apply": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_apply_lineage_merge": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_apply_lineage_split": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_apply_ownership_transfer": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_apply_rate_change": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_apply_sender_transfer": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_consume_legacy_intent": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_dispute_expire": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_dispute_raise": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_dispute_resolve": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_expire_condition": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_get_hook": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_persist_stream": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_policy_apply_asset": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_record_attestation": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_refund_intent": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_register_condition": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_set_hook": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_set_rate_segments": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_set_transfer_pending": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_sponsored_withdraw": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_submit_oracle_time": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_unset_hook": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "admin_withdraw_one": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "approve_template": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "approve_vesting_template": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "attest_condition": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "available": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "beneficiary_spend": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "cancel_ownership_transfer": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "cancel_rate_change": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "cancel_scheduled": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "cancel_stream": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "cancel_swap_proposal": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "cancel_upgrade": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "core_contract": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "create_stream": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "create_stream_with_nft": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "create_stream_with_oracle": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "create_stream_with_refund": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "create_streams": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "create_streams_batch": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "deprecate_template": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "dispute_count": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "draw_advance": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "enroll_beneficiary": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "execute_scheduled": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "execute_upgrade": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "expire_dispute": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "expire_sender_transfer": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "frozen_until": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "get_advance": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "get_beneficiary_public_key": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "get_condition": {
+      "contracts": [
+        "admin",
+        "core"
+      ],
+      "mutating": false
+    },
+    "get_condition_attestation": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "get_dispute": {
+      "contracts": [
+        "admin",
+        "core"
+      ],
+      "mutating": false
+    },
+    "get_hook": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "get_intent": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "get_latest_vesting_tpl_ver": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "get_receivables_config": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "get_reputation": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "get_sponsor": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "get_stream": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "get_stream_lineage": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "get_stream_policy": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "get_stream_swap_id": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "get_swap": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "get_template": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "get_template_status": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "get_vesting_template": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "governance_bootstrap": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "governance_execute": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "governance_is_initialized": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "governance_proposal": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "governance_proposal_count": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "governance_propose": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "governance_sign": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "governance_signers": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "governance_veto": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "governance_veto_window": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "governor": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "import_legacy_intent": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "instantiate_template": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "instantiate_vesting_template": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "is_frozen": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "is_release_gated": {
+      "contracts": [
+        "admin",
+        "core"
+      ],
+      "mutating": false
+    },
+    "is_sweepable": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "is_template_deprecated": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "lineage_input": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "list_templates": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "merge_streams": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "migrate_storage": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "migrate_stream_version": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "migrate_templates": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "migration_begin_export": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "migration_begin_import": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "migration_export": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "migration_export_page": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "migration_finalize_export": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "migration_finalize_import": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "migration_globals": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "migration_import": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "migration_import_page": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "migration_page_root": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "migration_progress": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "nominate_governor": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "oracle_config": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "oracle_report": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "pause_stream": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "pending_ownership_transfer": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "pending_rate_change": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "pending_sender_transfer": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "pending_upgrade": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "policy_accept_handoff": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "policy_admin": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "policy_cancel_handoff": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "policy_execute_asset": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "policy_get_queued_asset": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "policy_init": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "policy_is_asset_allowed": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "policy_pending_admin": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "policy_propose_asset": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "policy_propose_handoff": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "policy_set_timelock_delay": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "policy_timelock_delay": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "propose_ownership_transfer": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "propose_rate_change": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "propose_sender_transfer": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "propose_swap": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "propose_upgrade": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "raise_dispute": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "rate_segments": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "recipient_streams": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "reclaim_expired": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "refund_target": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "register_condition": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "register_hook": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "register_sponsor": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "register_template": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "repay_advance": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "reputation_score": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "required_dispute_bond": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "resolve_dispute": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "resolve_template_mapping": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "resolve_time": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "resume_stream": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "rotate_operator_key": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "schedule_stream": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "schema_version": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "sender_history": {
+      "contracts": [
+        "admin",
+        "core"
+      ],
+      "mutating": false
+    },
+    "sender_intents": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "sender_streams": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "set_admin_contract": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "set_fee_bps": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "set_frozen": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "set_oracle_config": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "set_receivables_config": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "set_refund_target": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "set_sponsor_active": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "set_stream_policy": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "settle_swap": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "split_merge_lineage": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "split_stream": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "sponsor_period_spend": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": false
+    },
+    "sponsored_withdraw": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "stream_fee": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "stream_nft_link": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "stream_record_version": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "submit_oracle_time": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "supersede_template": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "sweep_stream": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "top_up": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "total_streams": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "treasury_status": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "unregister_hook": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "unwind_swap": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "verify_template_lineage": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "verify_treasury": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": false
+    },
+    "withdraw": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "withdraw_many": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    },
+    "withdraw_max": {
+      "contracts": [
+        "core"
+      ],
+      "mutating": true
+    },
+    "withdraw_treasury": {
+      "contracts": [
+        "admin"
+      ],
+      "mutating": true
+    }
+  },
+  "schema": "streampay-routing/v1",
+  "shared_methods": [
+    "get_condition",
+    "get_dispute",
+    "is_release_gated",
+    "sender_history"
+  ],
+  "spec_fingerprint": "56e9d11d56ad150e60bf9ef50a72036eaebbb2b1a339ebe7604bda8ad9039ceb"
+}

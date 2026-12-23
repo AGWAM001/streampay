@@ -11,6 +11,9 @@ import { OutboxStore, newOutboxEventFromDecoded } from "./outbox/store.js";
 import { WasmPluginRegistry } from "./wasm/registry.js";
 import { AnomalyStore } from "./anomaly/store.js";
 import { AnalyticsStore, type AnalyticsOptions } from "./analytics/store.js";
+import { PayrollAnalytics } from "./analytics/payroll-runs.js";
+import { StreamFactStore } from "./facts/stream-facts.js";
+import { HealthService } from "./health/store.js";
 import { ApiKeyStore } from "./apikeys/store.js";
 import { RetentionManager, type RetentionConfig } from "./retention.js";
 import { OfframpStore } from "./offramp/store.js";
@@ -61,6 +64,10 @@ export class StreamStore extends EventEmitter {
   readonly wasm: WasmPluginRegistry;
   readonly anomaly: AnomalyStore;
   readonly analytics: AnalyticsStore;
+  /** Folded per-stream facts shared by payroll analytics (#824) and health scoring (#825). */
+  readonly facts: StreamFactStore;
+  readonly payroll: PayrollAnalytics;
+  readonly health: HealthService;
   /** Scoped API keys, usage metering and audit log (issue #811). */
   readonly apiKeys: ApiKeyStore;
   /** Offchain data retention, redaction, and erasure manager (#807). */
@@ -127,6 +134,9 @@ export class StreamStore extends EventEmitter {
     this.wasm = new WasmPluginRegistry(this.db);
     this.anomaly = new AnomalyStore(this.db);
     this.analytics = new AnalyticsStore(this.db, this.outbox, options.analytics ?? {});
+    this.facts = new StreamFactStore(this.db, this.outbox);
+    this.payroll = new PayrollAnalytics(this.db, this.facts);
+    this.health = new HealthService(this.db, this.facts, this.webhooks);
     this.apiKeys = new ApiKeyStore(this.db);
     this.retention = new RetentionManager(this.db, options.retention ?? {});
     this.offramp = new OfframpStore(this.db);

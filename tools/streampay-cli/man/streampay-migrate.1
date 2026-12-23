@@ -1,0 +1,99 @@
+.TH STREAMPAY-MIGRATE 1 "" "StreamPay" "User Commands"
+.SH NAME
+streampay migrate \- Check and migrate integrations to the core+admin contract split
+.SH SYNOPSIS
+.B streampay migrate [options]
+.SH DESCRIPTION
+.SS migrate
+Check and migrate integrations to the core+admin contract split
+.SS migrate check
+Report legacy single\-contract config and admin methods routed to core
+.TP
+.B \-\-path <file>
+Project file or directory to check or rewrite (default: current directory)
+.TP
+.B \-\-routing <file>
+Generated routing table (default: sdks/spec/routing.json)
+.SS migrate codemod
+Rewrite common single\-contract client patterns (dry\-run diff by default)
+.TP
+.B \-\-path <file>
+Project file or directory to check or rewrite (default: current directory)
+.TP
+.B \-\-routing <file>
+Generated routing table (default: sdks/spec/routing.json)
+.TP
+.B \-\-write
+Apply the codemod changes to files
+.TP
+.B \-\-language <all|typescript|python|rust>
+Limit the codemod to one language (default: all)
+.SS migrate pair
+Verify admin core_contract()/governor() views match the supplied wiring
+.TP
+.B \-\-core\-id <value>
+Expected core contract id
+.TP
+.B \-\-admin\-id <value>
+Admin contract id to query
+.TP
+.B \-\-governor <value>
+Expected governor address (optional)
+.TP
+.B \-\-routing <file>
+Generated routing table (default: sdks/spec/routing.json)
+.SH GLOBAL OPTIONS
+.TP
+.B \-\-contract <value>
+StreamPay contract id
+.TP
+.B \-\-network <testnet|mainnet>
+Stellar network (default: testnet)
+.TP
+.B \-\-rpc\-url <value>
+Soroban RPC endpoint
+.TP
+.B \-\-passphrase <value>
+Override the network passphrase
+.TP
+.B \-\-signer <env|file|ledger>
+Signer mode
+.TP
+.B \-\-source <value>
+Source address for ledger handoff or dry\-run
+.TP
+.B \-\-key\-file <file>
+Encrypted signer file (file mode)
+.TP
+.B \-\-secret\-env <value>
+Env var holding the signing secret
+.TP
+.B \-\-password\-env <value>
+Env var holding the key file password
+.TP
+.B \-\-dry\-run
+Simulate, report footprint and do not submit
+.TP
+.B \-\-signed\-xdr <file>
+Submit a ledger\-signed transaction XDR file
+.TP
+.B \-\-profile <value>
+Use a named profile from the config file
+.TP
+.B \-\-config <file>
+Config file path (default: platform config dir)
+.TP
+.B \-\-idempotency\-key <value>
+Idempotency key for a write command (auto\-generated when absent)
+.TP
+.B \-\-idempotency\-journal <file>
+Idempotency journal path (default: state dir idempotency.json)
+.TP
+.B \-\-idempotency\-allow\-expired
+Reuse an idempotency key past its dedupe window (only after reconciling)
+.TP
+.B \-\-json
+Emit JSON schema v1
+.TP
+.B \-\-help
+Show usage

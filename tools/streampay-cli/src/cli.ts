@@ -58,6 +58,12 @@ import { durationSecondsFromDays } from "../../../scripts/lib/duration.ts";
 import { dryRun, executeManifest, loadManifest, readCheckpoint, writeCheckpoint } from "./batch-manifest.ts";
 import { diffSurface, exploreSurface, renderTable, type ContractSpec } from "./abi-explorer.ts";
 import {
+  MigrateError,
+  runMigrateCheck,
+  runMigrateCodemod,
+  runMigratePair,
+} from "./migrate.ts";
+import {
   DEFAULT_DEDUPE_WINDOW_MS,
   defaultJournalPath,
   IdempotencyError,
@@ -214,6 +220,9 @@ function usage(): string {
   streampay profile <list|show|set|remove|use|resolve> [name] [settings]
   streampay batch --manifest <file> [--confirm yes] [--checkpoint <file>]
   streampay abi --spec <file> [--kind <function|error|event>] [--name <name>] [--diff <file>]
+  streampay migrate check [--path <dir>] [--routing <file>] [--json]
+  streampay migrate codemod [--path <dir>] [--language <all|typescript|python|rust>] [--write] [--json]
+  streampay migrate pair --core-id <C...> --admin-id <C...> [--governor <G...>] [--rpc-url <url>]
 
 Global options:
   --contract <C...>       StreamPay contract id
@@ -305,7 +314,7 @@ function parseArgs(argv: string[]): Options {
     index += 1;
   }
   const command = wantsHelp ? "help" : positional[0] ?? "help";
-  const subcommand = command === "key" || command === "completion" || command === "completions" || command === "profile" ? positional[1] : undefined;
+  const subcommand = command === "key" || command === "completion" || command === "completions" || command === "profile" || command === "migrate" ? positional[1] : undefined;
   return {
     command,
     subcommand,
@@ -1105,6 +1114,55 @@ async function submitJournalBatch(
   throw new CliError("timed out waiting for transaction inclusion", "TIMEOUT");
 }
 
+async function runMigrateCommand(
+  options: Options
+): Promise<{ value: Record<string, unknown>; exitCode: number }> {
+  const path = getOption(options, "path") ?? ".";
+  const routing = getOption(options, "routing");
+  try {
+    if (options.subcommand === "check") {
+      const report = runMigrateCheck({ path, routing, json: options.json });
+      return {
+        value: report as unknown as Record<string, unknown>,
+        exitCode: report.ok ? 0 : 1,
+      };
+    }
+    if (options.subcommand === "codemod") {
+      const report = runMigrateCodemod({
+        path,
+        routing,
+        write: options.flags.has("--write"),
+        language: getOption(options, "language"),
+        json: options.json,
+      });
+      return { value: report as unknown as Record<string, unknown>, exitCode: 0 };
+    }
+    if (options.subcommand === "pair") {
+      const network = networkConfig(options);
+      const report = await runMigratePair({
+        coreId: required(options, "core-id"),
+        adminId: required(options, "admin-id"),
+        governor: getOption(options, "governor"),
+        rpcUrl: network.rpcUrl,
+        passphrase: network.passphrase,
+        network: network.label,
+        routing,
+        json: options.json,
+      });
+      return {
+        value: report as unknown as Record<string, unknown>,
+        exitCode: report.paired ? 0 : 1,
+      };
+    }
+    throw new CliError("migrate needs a subcommand: check, codemod, pair", "USAGE");
+  } catch (error) {
+    if (error instanceof MigrateError) {
+      throw new CliError(error.message, error.code === "rpc" ? "RPC" : "USAGE");
+    }
+    throw error;
+  }
+}
+
 async function resolveOptionsAndRun(options: Options): Promise<{ value: Record<string, unknown>; exitCode: number }> {
   if (options.command === "help") {
     return { value: { schemaVersion: 1, ok: true, help: usage() }, exitCode: 0 };
@@ -1151,6 +1209,9 @@ async function resolveOptionsAndRun(options: Options): Promise<{ value: Record<s
   }
   if (options.command === "profile") {
     return { value: runProfileCommand(options), exitCode: 0 };
+  }
+  if (options.command === "migrate") {
+    return await runMigrateCommand(options);
   }
   if (!TRANSACTION_COMMANDS.includes(options.command)) {
     throw new CliError(`unknown command: ${options.command}`, "USAGE");
@@ -1634,6 +1695,10 @@ function printResult(value: Record<string, unknown>, mode: OutputMode): void {
   }
   if (typeof value.script === "string") {
     process.stdout.write(value.script);
+    return;
+  }
+  if (typeof value.text === "string") {
+    console.log(value.text);
     return;
   }
   if (typeof value.command === "string" && value.command.startsWith("profile")) {
